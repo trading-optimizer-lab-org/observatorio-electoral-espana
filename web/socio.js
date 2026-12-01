@@ -1,7 +1,7 @@
 // Pestana "Que influye en el voto": factores (SHAP + WLS), tramos de poblacion, Congreso frente a Senado y buscador de mesas.
 import {
   ELECTIONS, LABEL, load, plot, fmt, esc, notice, empty, options, table, tableToggle, howTo, pills, compareBars, onOpen,
-  color, pname, fmtVar, VAR_LABELS, rgba,
+  color, pname, fmtVar, VAR_LABELS, rgba, setPill, state,
 } from "./common.js";
 
 let SH = null;
@@ -191,7 +191,8 @@ function renderMesas() {
   }
   const cols = mesaFile.columns;
   const ix = Object.fromEntries(cols.map((c, i) => [c, i]));
-  const vc = mesaFile.vote_columns;
+  // Solo partidos con algun voto en estas mesas: evita columnas enteras a 0 %.
+  const vc = mesaFile.vote_columns.filter((p) => ix[p] != null && el.rows.some((r) => (r[ix[p]] || 0) > 0));
   const q = document.getElementById("mesa-filter").value.trim().toUpperCase();
   const onlyAnom = document.getElementById("mesa-anom").checked;
   const rows = el.rows.filter((r) => (!q || String(r[ix.mesa_code]).toUpperCase().startsWith(q) || String(r[ix.cusec]).startsWith(q)) && (!onlyAnom || r[ix.anomaly]));
@@ -232,13 +233,24 @@ async function loadMesaProv(prov) {
     st.innerHTML = notice("Las mesas de esta provincia todavía no están publicadas.", "empty");
     return;
   }
+  let note = "";
+  if (!mesaFile.elections?.[ui.mesaE]) {
+    const avail = ELECTIONS.filter((e) => mesaFile.elections?.[e]);
+    if (avail.length) {
+      if (ui.mesaE === ELECTIONS[ELECTIONS.length - 1]) note = notice(`El ${LABEL[ui.mesaE]} aún no tiene resultados mesa a mesa: mostrando ${LABEL[avail[avail.length - 1]]}.`, "info");
+      ui.mesaE = avail[avail.length - 1];
+      setPill("mesa-election", ui.mesaE);
+    }
+  }
   renderMesas();
+  if (note) document.getElementById("mesa-status").insertAdjacentHTML("afterbegin", note);
 }
 
 async function bindMesas() {
   const [idx, provMap] = await Promise.all([load("mesas/index.json"), load("map_provincias.json")]);
   const st = document.getElementById("mesa-status");
-  ui.mesaE = ELECTIONS[1];
+  const mesasMeta = state.manifest?.territorial?.mesas?.elections;
+  ui.mesaE = Array.isArray(mesasMeta) && mesasMeta.includes(ELECTIONS[1]) ? ELECTIONS[1] : ELECTIONS[0];
   pills("mesa-election", ELECTIONS.map((e) => [e, LABEL[e]]), ui.mesaE, (v) => { ui.mesaE = v; renderMesas(); }, "Elección");
   if (!idx?.provincias?.length) {
     st.innerHTML = notice("El resultado mesa a mesa todavía no está publicado.", "empty");

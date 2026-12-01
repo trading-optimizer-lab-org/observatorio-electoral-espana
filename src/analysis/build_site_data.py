@@ -125,11 +125,43 @@ def build_overview(ctx: Context, granularity: dict) -> dict:
                                "pct_2023": pa.get("pct_validos"), "pct_2026": pb.get("pct_validos"),
                                "delta_pp": num((pb.get("pct_validos") or 0) - (pa.get("pct_validos") or 0)),
                                "escanos_2023": pa.get("escanos"), "escanos_2026": pb.get("escanos")})
-    delta_part = None
-    if E23 in el and E26 in el and el[E23]["participacion_pct"] is not None and el[E26]["participacion_pct"] is not None:
-        delta_part = num(el[E26]["participacion_pct"] - el[E23]["participacion_pct"])
     return {"epistemic_level": "observed", "elections": el, "comparison": comparison,
-            "participacion_delta_pp": delta_part, "granularity": granularity, "party_info": party_info(ctx)}
+            **_comparable_participation(ctx, el), "granularity": granularity, "party_info": party_info(ctx)}
+
+
+def _scope_participation(ctx: Context, eid: str, scope: str) -> float | None:
+    """Participación (0-100) de eid solo con filas vote_scope == scope, del nivel más agregado que las tenga."""
+    for level in ("prov_code", "cumun", "cusec"):
+        w = ctx.wide(eid, level, scopes=(scope,))
+        if w is not None and set(w["vote_scope"].astype(str)) == {scope} and w["censo"].sum() > 0:
+            return pct(w["votantes"].sum() / w["censo"].sum())
+    return None
+
+
+def _comparable_participation(ctx: Context, el: dict) -> dict:
+    """Delta de participación 2023 -> 2026 sobre el mismo ámbito de voto.
+
+    Si una elección viene como 'total' (con CERA, cuya participación ronda el 2-5 %) y la otra como
+    'resident', se comparan residentes con residentes: mezclarlos infla el delta en varios puntos.
+    """
+    out = {"participacion_delta_pp": None, "participacion_compare_scope": None,
+           "participacion_2023_comparable_pct": None, "participacion_2026_comparable_pct": None}
+    if E23 not in el or E26 not in el:
+        return out
+    scopes = {e: el[e]["vote_scope"] for e in (E23, E26)}
+    if scopes[E23] == scopes[E26]:
+        scope, comp = scopes[E23], {e: el[e]["participacion_pct"] for e in (E23, E26)}
+    else:
+        scope, comp = "resident", {}
+        for e in (E23, E26):
+            comp[e] = el[e]["participacion_pct"] if scopes[e] == "resident" else _scope_participation(ctx, e, "resident")
+            el[e]["participacion_resident_pct"] = comp[e]
+    out["participacion_compare_scope"] = scope
+    out["participacion_2023_comparable_pct"] = comp[E23]
+    out["participacion_2026_comparable_pct"] = comp[E26]
+    if comp[E23] is not None and comp[E26] is not None:
+        out["participacion_delta_pp"] = num(comp[E26] - comp[E23])
+    return out
 
 
 # ---------------------------------------------------------------------------- profiles
@@ -373,7 +405,7 @@ def _map_level(ctx: Context, level: str, nd: int) -> dict:
     status = {e: str(w["data_status"].iat[0]) for e, w in wides.items()}
     scope = {e: str(w["vote_scope"].iat[0]) for e, w in wides.items()}
     return {"epistemic_level": "observed", "level": level, "parties": MAP_PARTIES, "data_status": status,
-            "vote_scope": scope, "pct_base": "% sobre votos validos; arrays alineados con 'parties'",
+            "vote_scope": scope, "pct_base": "% sobre votos válidos; arrays alineados con 'parties'",
             "features": feats}
 
 
@@ -381,29 +413,35 @@ def _map_level(ctx: Context, level: str, nd: int) -> dict:
 METHODOLOGY = {
     "duncan_davis": "Cotas exactas L=max(0,(T-(1-X))/X), U=min(1,T/X) por unidad; agregado ponderado por N*X. "
                     "Contienen siempre el valor verdadero.",
-    "rxc": "Minimos cuadrados ponderados por censo con filas en el simplex y cajas Duncan-Davis (ADMM con "
-           "proyeccion exacta sobre matrices de Gram), raking IPF exacto por unidad a los margenes "
-           "observados y bootstrap por bloques provinciales (IC 95 % percentil).",
-    "extremes": "Top 1 % y 5 % de unidades por variable; voto real agregado sobre validos.",
+    "rxc": "Mínimos cuadrados ponderados por censo con filas en el simplex y cajas Duncan-Davis (ADMM con "
+           "proyección exacta sobre matrices de Gram), raking IPF exacto por unidad a los márgenes "
+           "observados y bootstrap por bloques provinciales (IC 95 % percentil). Regularización ridge hacia "
+           "la media nacional elegida por validación cruzada dejando fuera provincias enteras. En perfiles "
+           "de edad y estudios se sube hasta que ningún grupo vota a un partido por debajo del 20 % de su "
+           "tasa media (supuesto de plausibilidad contra el colapso a 0 %/100 % por colinealidad y efectos "
+           "de contexto); en transferencias no se aplica.",
+    "extremes": "Top 1 % y 5 % de unidades por variable; voto real agregado sobre válidos.",
     "shap": "WLS estandarizado con efectos fijos de CCAA + HistGradientBoosting con CV agrupada por provincia y "
             "SHAP TreeExplainer sobre muestra estratificada por provincia.",
     "stratified": "Mismo RxC + cotas dentro de cada CCAA, tipo de entorno y CCAA x entorno con >= 30 unidades.",
     "archetypes": "KMeans estandarizado (k entre 12 y 14 por silueta, semilla fija) sobre variables reales; "
                   "voto observado.",
-    "mesas": "Chi-cuadrado conjunto (voto + participacion) de cada mesa frente al resto de su seccion, en sigmas "
-             "equivalentes; anomalia si > 2.5 (falsa alarma ~1,2 % por mesa).",
-    "split_ticket": "Congreso (% sobre candidaturas) vs Senado (candidato mas votado de cada familia, normalizado); "
-                    "indice = 0.5 * suma de diferencias absolutas.",
+    "mesas": "Chi-cuadrado conjunto (voto + participación) de cada mesa frente al resto de su sección, en sigmas "
+             "equivalentes; anomalía si > 2.5 (falsa alarma ~1,2 % por mesa).",
+    "split_ticket": "Congreso (% sobre candidaturas) vs Senado (candidato más votado de cada familia, normalizado); "
+                    "índice = 0.5 * suma de diferencias absolutas.",
     "categorias_censo": "En matrices sobre censo, OTROS incluye otros partidos, blanco y nulo; ABSTENCION = censo - votantes.",
 }
 LIMITATIONS = [
-    "Inferencia ecologica: las estimaciones RxC asumen pautas comunes entre unidades; el IC bootstrap mide la "
-    "variabilidad territorial, no el sesgo de agregacion. Solo las cotas Duncan-Davis son garantia matematica.",
-    "La proporcion de grupo X procede de poblacion INE (residentes), no del censo electoral: incluye extranjeros "
+    "Inferencia ecológica: las estimaciones RxC asumen pautas comunes entre unidades; el IC bootstrap mide la "
+    "variabilidad territorial, no el sesgo de agregación. Solo las cotas Duncan-Davis son garantía matemática.",
+    "Edad y estudios varían poco entre secciones (2-4 pp): los datos agregados no separan el efecto del grupo del "
+    "efecto del barrio. Los perfiles regularizados tienden hacia la media nacional; léanse como orden de magnitud.",
+    "La proporción de grupo X procede de población INE (residentes), no del censo electoral: incluye extranjeros "
     "no votantes y excluye CERA.",
     "Las transferencias 2023->2026 usan proporciones sobre cada censo; altas, bajas y cambios de residencia no se "
     "observan individualmente.",
-    "El paro registrado es municipal: en analisis por seccion todas las secciones del municipio comparten valor.",
+    "El paro registrado es municipal: en análisis por sección todas las secciones del municipio comparten valor.",
     "Resultados 2026 provisionales mientras data_status='provisional'; el pipeline se re-ejecuta al publicarse los definitivos.",
     "0 encuestas, 0 CIS: variables sin registro censal o sin varianza territorial no se estiman.",
 ]

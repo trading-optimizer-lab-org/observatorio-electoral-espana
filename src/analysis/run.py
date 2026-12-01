@@ -45,7 +45,7 @@ def _granularity(ctx: Context) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Analisis ecologico 100 % datos reales")
+    ap = argparse.ArgumentParser(description="Análisis ecológico 100 % datos reales")
     ap.add_argument("--processed-dir", type=Path, default=REPO_ROOT / "data" / "processed")
     ap.add_argument("--site-dir", type=Path, default=REPO_ROOT / "web" / "site_data")
     ap.add_argument("--n-boot", type=int, default=100)

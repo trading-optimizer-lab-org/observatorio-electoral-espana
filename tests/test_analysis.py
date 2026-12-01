@@ -692,3 +692,87 @@ def test_canonical_party_names(site):
     assert info["FRENTE_AMPLIO"] == {"name": "Frente Amplio", "color": "#B8D856"}  # color oficial del mapping
     assert info["SALF"]["name"] == "Se Acabó la Fiesta" and info["ABSTENCION"]["name"] == "Abstención"
     assert info["COMPROMIS"]["name"] == "Compromís" and info["ADELANTE_ANDALUCIA"]["name"] == "Adelante Andalucía"
+
+
+# ---------------------------------------------------------------------------- colinealidad y participacion
+def _collinear_age_world(n: int = 2000, seed: int = 0, gamma: float = 0.15):
+    """Tramos de edad que varian 2-4 pp entre unidades y un efecto de barrio ligado a la edad que cambia
+    por provincia: el escenario que en datos reales llevaba el RxC a los vertices (PP 0 % en 18-29)."""
+    rng = np.random.default_rng(seed)
+    X = rng.dirichlet(np.array([0.18, 0.25, 0.33, 0.24]) * 300, n)
+    beta = np.array([  # PP PSOE VOX SUMAR POD SALF OTROS ABST
+        [0.14, 0.15, 0.13, 0.10, 0.04, 0.04, 0.05, 0.35],
+        [0.22, 0.19, 0.13, 0.09, 0.025, 0.02, 0.04, 0.265],
+        [0.29, 0.25, 0.10, 0.07, 0.015, 0.01, 0.03, 0.235],
+        [0.36, 0.31, 0.05, 0.04, 0.01, 0.005, 0.025, 0.20]])
+    N = rng.integers(500, 2000, n).astype(float)
+    blocks = rng.integers(0, 50, n)
+    shift = rng.dirichlet(np.ones(8) * 5, 50)
+    z = (X[:, 0] - X[:, 0].mean()) / X[:, 0].std() - (X[:, 3] - X[:, 3].mean()) / X[:, 3].std()
+    gprov = rng.normal(1, 0.7, 50)
+    eff = np.array([-1.0, -0.3, 0.2, 0.6, 1.0, 1.0, 0.3, 0.4])
+    T, truth = np.zeros((n, 8)), np.zeros((4, 8))
+    for i in range(n):
+        mult = np.exp(gamma * gprov[blocks[i]] * z[i] * eff)
+        bi = [(0.7 * b + 0.3 * shift[blocks[i]]) * mult for b in beta]
+        bi = np.array([rng.dirichlet(40 * b / b.sum()) for b in bi])
+        c = np.array([rng.multinomial(k, bi[g]) for g, k in enumerate(rng.multinomial(int(N[i]), X[i]))])
+        truth += c
+        T[i] = c.sum(axis=0) / N[i]
+    return N, X, T, blocks, truth / truth.sum(axis=1, keepdims=True)
+
+
+def test_rxc_no_vertex_collapse_under_collinear_age():
+    N, X, T, blocks, truth = _collinear_age_world()
+    old = rx.estimate(N, X, T, blocks, n_boot=0)  # sin suelo: reproduce el colapso visto con datos reales
+    p_old = old["cells"] / old["cells"].sum(axis=1, keepdims=True)
+    assert p_old[:, :2].min() < 0.005
+    res = rx.estimate(N, X, T, blocks, n_boot=30, min_rate_ratio=rx.MIN_RATE_RATIO)
+    cells = res["cells"]
+    p = cells / cells.sum(axis=1, keepdims=True)
+    p_gp = cells / cells.sum(axis=0, keepdims=True)
+    assert p[:, :4].min() > 0.03  # PP, PSOE, VOX, SUMAR: ningun tramo cerca del 0 %
+    assert p_gp.max() < 0.6  # ningun partido concentrado en un solo tramo
+    assert np.abs(p - truth).max() < 0.08
+    assert np.allclose(cells.sum(axis=1), (N[:, None] * X).sum(axis=0), rtol=1e-6)
+    assert np.allclose(cells.sum(axis=0), (N[:, None] * T).sum(axis=0), rtol=1e-6)
+    beta = res["beta"]
+    assert np.all(beta >= res["dd_lo"] - 1e-9) and np.all(beta <= res["dd_hi"] + 1e-9)
+    assert np.allclose(beta.sum(axis=1), 1)
+    f = rx.result_frame(res, AGES, ["PP", "PSOE", "VOX", "SUMAR", "POD", "SALF", "OTROS", "ABST"], "group", "party")
+    assert (f["p_col_given_row_ci_high"] - f["p_col_given_row_ci_low"]).max() < 0.15
+    assert res["ridge"] > rx.RIDGE and res["ridge_cv"]["rule"].startswith("plausibility")
+
+
+def test_rxc_transfers_keep_small_ridge(world):
+    N, _, T23, T26, prov = _arrays(world)
+    res = rx.estimate(N, T23, T26, prov, n_boot=0)
+    assert res["ridge"] <= 1e-5 and res["ridge_cv"]["rule"] == "cv"
+
+
+def test_overview_compares_resident_participation(world, tmp_path):
+    from analysis import build_site_data as bs
+    from analysis.data import Context
+    write_world(world, tmp_path)
+    path = tmp_path / "electoral" / "results_provincia.parquet"
+    prov = pd.read_parquet(path)
+    tot = prov[(prov["election_id"] == E23) & (prov["chamber"] == "congreso")].copy()
+    cera = (tot["censo"] * 0.07).round()
+    tot["censo"] += cera
+    tot["votantes"] += (cera * 0.03).round()
+    tot["validos"] += (cera * 0.03).round()
+    tot["vote_scope"] = "total"
+    pd.concat([prov, tot], ignore_index=True).to_parquet(path)
+    ov = bs.build_overview(Context(tmp_path, n_boot=2, seed=0), {})
+    e23, e26 = ov["elections"][E23], ov["elections"][E26]
+    assert e23["vote_scope"] == "total" and e26["vote_scope"] == "resident"
+    res = tot.drop_duplicates("prov_code")
+    raw = prov[(prov["election_id"] == E23) & (prov["chamber"] == "congreso")].drop_duplicates("prov_code")
+    resident = 100 * raw["votantes"].sum() / raw["censo"].sum()
+    assert e23["participacion_pct"] == pytest.approx(100 * res["votantes"].sum() / res["censo"].sum(), abs=0.01)
+    assert e23["participacion_resident_pct"] == pytest.approx(resident, abs=0.01)
+    assert ov["participacion_compare_scope"] == "resident"
+    assert ov["participacion_2023_comparable_pct"] == pytest.approx(resident, abs=0.01)
+    assert ov["participacion_delta_pp"] == pytest.approx(e26["participacion_pct"] - resident, abs=0.02)
+    naive = e26["participacion_pct"] - e23["participacion_pct"]
+    assert abs(ov["participacion_delta_pp"] - naive) > 1  # el CERA inflaba el delta

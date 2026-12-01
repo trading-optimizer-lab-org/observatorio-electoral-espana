@@ -23,10 +23,10 @@ FAMILY_COLORS = {
 # (patron sobre sigla normalizada, familia). Se evalua en orden; gana la primera coincidencia.
 _SIGLA_RULES = [
     (r"^NC-BC, PODEMOS, IU, SUMAR$", "UPC_CANARIAS"),
-    (r"BILDU", "EH_BILDU"),
+    (r"^ERC\b", "ERC"),  # antes que BILDU: Senado 2026 'ERC-EH BILDU' es ERC
+    (r"BILDU", "EH_BILDU"),  # 'EH BILDU-ERC' (Senado 2026, Euskadi y Navarra) es EH Bildu
     (r"PNV", "PNV"),
     (r"^B\.?N\.?G\.?$|^BNG\b", "BNG"),
-    (r"^ERC\b", "ERC"),
     (r"JXCAT|JUNTS", "JUNTS"),
     (r"^U\.?P\.?N", "UPN"),
     (r"^CCA\b|^CCA-|CCA$|^1\.?.?CAN", "CC"),
@@ -53,6 +53,7 @@ _NAME_RULES = [
     (r"FRENTE AMPLI|FRONT AMPLI", "FRENTE_AMPLIO"),
     (r"^PODEMOS$", "PODEMOS"),
     (r"COALICION CANARIA", "CC"),
+    (r"\bSUMAR\b", "SUMAR"),  # Senado 2023: 'ECP' = 'SUMAR - EN COMU PODEM - SUMAR'
 ]
 
 

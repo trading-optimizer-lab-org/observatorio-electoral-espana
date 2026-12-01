@@ -314,3 +314,41 @@ def test_run_senate_exact_by_candidate_and_islands(tmp_path):
     mall = {p["party_raw"]: p["seats"] for p in by_id["mallorca"]["parties"]}
     assert mall == {"PP": 2, "PSOE": 1}
     assert by_id["mallorca"]["method"] == "exacto por candidato"
+
+
+def test_senate_keeps_2026_resident_rows_when_2023_is_total(tmp_path):
+    """Cada eleccion elige su vote_scope: el 'total' de 2023 no puede borrar el 'resident' de 2026."""
+    pa = pytest.importorskip("pyarrow")
+    pq = pytest.importorskip("pyarrow.parquet")
+    from simulator import run
+
+    rows, mun_rows = [], []
+    for eid, scope in [(tables.ELECTION_2023, "total"), (tables.ELECTION_2026, "resident")]:
+        base = {"election_id": eid, "data_status": "definitive", "vote_scope": scope,
+                "censo": 1000, "votantes": 900, "validos": 800, "blancos": 0, "nulos": 0}
+        rows.append({**base, "chamber": "congreso", "prov_code": "42", "party_raw": "PP",
+                     "party_family": "PP", "candidate_id": None, "votos": 500, "escanos_oficiales": 2})
+        for prov in ("28", "42", "51"):
+            for cid, party, v in [("1", "PP", 300), ("2", "PP", 290), ("3", "PSOE", 280), ("4", "PSOE", 270)]:
+                rows.append({**base, "chamber": "senado", "prov_code": prov, "party_raw": party,
+                             "party_family": party, "candidate_id": f"{prov}-{cid}", "votos": v})
+        mun_rows += [{**base, "chamber": "senado", "prov_code": "07", "cumun": "07040", "party_raw": "PP",
+                      "party_family": "PP", "candidate_id": f"m{i}", "votos": 100 - i} for i in range(3)]
+    src, mun = tmp_path / "prov.parquet", tmp_path / "mun.parquet"
+    pq.write_table(pa.Table.from_pylist(rows), src)
+    pq.write_table(pa.Table.from_pylist(mun_rows), mun)
+
+    circs, _ = run._senate_circs(src, mun)
+    for eid in (tables.ELECTION_2023, tables.ELECTION_2026):
+        assert {(eid, c) for c in ("28", "42", "51", "mallorca")} <= set(circs)
+
+    out = tmp_path / "sb.json"
+    assert run.main(["--results", str(src), "--municipal", str(mun), "--output", str(out)]) == 0
+    data = json.loads(out.read_text(encoding="utf-8"))["elections"]
+    for eid, expected_total in [(tables.ELECTION_2023, 208), (tables.ELECTION_2026, 209)]:
+        sen = data[eid]["senado"]
+        assert sen["seats_total"] == expected_total
+        by_id = {c["id"]: c for c in sen["circunscripciones"]}
+        for cid, seats in [("28", 4), ("42", 4), ("51", 2), ("mallorca", 3)]:
+            assert by_id[cid]["available"] is True
+            assert sum(p["seats"] for p in by_id[cid]["parties"]) == seats

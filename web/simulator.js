@@ -1,7 +1,7 @@
 // Pestana 6: simulador en vivo del Congreso (52 circunscripciones) y del Senado sobre el escrutinio real.
 import {
   ELECTIONS, LABEL, load, plot, fmt, esc, notice, table, tableToggle, howTo, pills, hemicycle as drawHemicycle, ideologyRank, statusBadge,
-  color as famColor, pname as famName,
+  color as famColor, pname as famName, cleanName,
 } from "./common.js";
 
 const DIVISORS = { dhondt: (k) => k, sainte_lague: (k) => 2 * k - 1 };
@@ -16,7 +16,7 @@ let keyInfo = {};
 
 const keyOf = (p) => (p.party_family && p.party_family !== "OTROS" ? p.party_family : p.party_raw);
 const color = (k) => (keyInfo[k]?.family ? famColor(k) : B.parties?.[k]?.color_hex || "#9e9e9e");
-const name = (k) => (keyInfo[k]?.family ? famName(k) : B.parties?.[k]?.party_name || k);
+const name = (k) => (keyInfo[k]?.family ? famName(k) : cleanName(B.parties?.[k]?.party_name || k));
 const order = ideologyRank;
 
 // Reparto por cocientes con barrera sobre votos validos (candidaturas + blancos), igual que dhondt.allocate.

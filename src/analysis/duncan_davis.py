@@ -22,17 +22,17 @@ AGE_COLS = {"pct_18_29": "18-29", "pct_30_44": "30-44", "pct_45_64": "45-64", "p
 CONTEXTUAL = {
     "renta_decil": ("renta_neta_media_persona", "Renta neta media por persona"),
     "pensiones_decil": ("pct_ingresos_pensiones", "% de ingresos por pensiones"),
-    "extranjeros_decil": ("pct_extranjeros", "% de poblacion extranjera"),
+    "extranjeros_decil": ("pct_extranjeros", "% de población extranjera"),
     "estudios_decil": ("pct_estudios_superiores", "% con estudios superiores"),
     "paro_decil": ("tasa_paro_registrado", "Tasa de paro registrado (municipal)"),
-    "densidad_decil": ("densidad_hab_km2", "Densidad de poblacion"),
-    "delta_renta_decil": ("delta_renta_5y_pct", "Variacion de la renta en 5 anos (%)"),
-    "delta_extranjeros_decil": ("delta_extranjeros_5y_pp", "Variacion de extranjeros en 5 anos (pp)"),
+    "densidad_decil": ("densidad_hab_km2", "Densidad de población"),
+    "delta_renta_decil": ("delta_renta_5y_pct", "Variación de la renta en 5 años (%)"),
+    "delta_extranjeros_decil": ("delta_extranjeros_5y_pp", "Variación de extranjeros en 5 años (pp)"),
     "alquiler_decil": ("pct_viviendas_alquiler", "% viviendas en alquiler"),
     "unipersonales_decil": ("pct_hogares_unipersonales", "% hogares unipersonales"),
-    "tamano_hogar_decil": ("tamano_medio_hogar", "Tamano medio del hogar"),
-    "autonomos_decil": ("pct_autonomos_reta", "% afiliados autonomos (municipal)"),
-    "agrario_decil": ("pct_afiliados_agrario", "% afiliados al regimen agrario (municipal)"),
+    "tamano_hogar_decil": ("tamano_medio_hogar", "Tamaño medio del hogar"),
+    "autonomos_decil": ("pct_autonomos_reta", "% afiliados autónomos (municipal)"),
+    "agrario_decil": ("pct_afiliados_agrario", "% afiliados al régimen agrario (municipal)"),
 }
 
 
@@ -109,11 +109,11 @@ def compositional_partitions(socio: pd.DataFrame) -> dict[str, tuple[pd.DataFram
         a = socio[list(AGE_COLS)].astype(float)
         adult = a.sum(axis=1)
         x = a.div(adult.where(adult > 0), axis=0).rename(columns=AGE_COLS)
-        parts["edad"] = (x.dropna(), "pct_18_29, pct_30_44, pct_45_64, pct_65_plus (reescalados a poblacion 18+)")
+        parts["edad"] = (x.dropna(), "pct_18_29, pct_30_44, pct_45_64, pct_65_plus (reescalados a población 18+)")
         if "pct_80_plus" in socio.columns:
             p80 = (socio["pct_80_plus"] / adult.where(adult > 0)).clip(0, 1)
             parts["edad_80"] = (pd.DataFrame({"80+": p80, "18-79": 1 - p80}).dropna(),
-                                "pct_80_plus / poblacion 18+")
+                                "pct_80_plus / población 18+")
     if "pct_estudios_superiores" in socio.columns:
         sup = socio["pct_estudios_superiores"].astype(float).clip(0, 1)
         parts["estudios"] = (pd.DataFrame({"superiores": sup, "no_superiores": 1 - sup}).dropna(),
@@ -204,7 +204,7 @@ def run(ctx: Context) -> pd.DataFrame:
     for eid in ctx.available_elections():
         pi = profile_inputs(ctx, eid)
         if pi is None:
-            ctx.warnings.append(f"Duncan-Davis perfiles {eid}: sin granularidad comun con INE")
+            ctx.warnings.append(f"Duncan-Davis perfiles {eid}: sin granularidad común con INE")
             continue
         for name, (X, source) in pi["compositional"].items():
             idx = X.index
@@ -233,7 +233,7 @@ def run(ctx: Context) -> pd.DataFrame:
                                analysis="transfer", election_id=TRANSFER_ID, unit=ti["unit"],
                                data_status=ti["data_status"]))
     else:
-        ctx.warnings.append("Duncan-Davis transferencias: falta 2023 o 2026 a nivel comun")
+        ctx.warnings.append("Duncan-Davis transferencias: falta 2023 o 2026 a nivel común")
     if not frames:
         return pd.DataFrame()
     out = pd.concat(frames, ignore_index=True)

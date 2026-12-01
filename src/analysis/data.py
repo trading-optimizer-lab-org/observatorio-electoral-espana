@@ -311,7 +311,7 @@ class Context:
                 codes &= set(s.index)
             coverage = {e: float(w.loc[list(codes), "censo"].sum() / max(w["censo"].sum(), 1)) for e, w in wides.items()}
             if min(coverage.values()) < MIN_COVERAGE and unit == "cusec":
-                reasons.append(f"cobertura comun a nivel cusec insuficiente ({min(coverage.values()):.1%} < {MIN_COVERAGE:.0%})")
+                reasons.append(f"cobertura común a nivel cusec insuficiente ({min(coverage.values()):.1%} < {MIN_COVERAGE:.0%})")
                 continue
             result = {
                 "unit": unit,

@@ -224,6 +224,11 @@ def test_province_scopes_y_catalogo():
     ("EAJ-PNV", None, "PNV"), ("B.N.G.", None, "BNG"), ("CCa", None, "CC"),
     ("CCa-1ºCAN", None, "CC"), ("U.P.N.", None, "UPN"), ("UPN-PP", None, "UPN"),
     ("SALF", None, "SALF"), ("29", "ALTERNATIVA MALAGUEÑA", "OTROS"),
+    # Senado 2026: coaliciones cruzadas ERC / EH Bildu; Senado 2023: ECP en Cataluna.
+    ("ERC-EH BILDU", None, "ERC"), ("EH BILDU-ERC", None, "EH_BILDU"),
+    ("ECP", "SUMAR - EN COMÚ PODEM - SUMAR", "SUMAR"),
+    ("PSOE-SUMAR-ENTESA", "ENTESA PEL PROGRÉS DE CATALUNYA", "PSOE"),
+    ("COMPROMÍS", None, "COMPROMIS"), ("COMPROMIS - SUMAR", None, "SUMAR"),
 ])
 def test_party_family(raw, name, fam):
     assert party_family(raw, name) == fam
@@ -456,3 +461,45 @@ def test_previous_dir_no_pisa_datos_en_vivo_mejores(tmp_path, monkeypatch):
     manifest = _run_main(monkeypatch, out, with_2026=True)
     assert manifest["preserved_from_previous_release"] == []
     assert ("2026_11_29_GEN", "congreso") in _groups(out / "results_mesa.parquet")
+
+
+def test_previous_dir_reclasifica_familias(tmp_path):
+    import pyarrow as pa
+
+    from ingest.electoral import previous
+
+    schema = build.schema_for("provincia")
+    rows = [{"election_id": "2026_11_29_GEN", "chamber": "senado", "data_status": "provisional",
+             "prov_code": "08", "party_raw": "ERC-EH BILDU", "party_family": "EH_BILDU",
+             "party_name": "ESQUERRA REPUBLICANA - EH BILDU", "candidate_id": "08:1",
+             "votos": 100},
+            {"election_id": "2026_11_29_GEN", "chamber": "senado", "data_status": "provisional",
+             "prov_code": "20", "party_raw": "EH BILDU-ERC", "party_family": "EH_BILDU",
+             "party_name": None, "candidate_id": "20:1", "votos": 50},
+            {"election_id": "2026_11_29_GEN", "chamber": "senado", "data_status": "provisional",
+             "prov_code": "28", "party_raw": "AGRUP-X", "party_family": "SUMAR",
+             "party_name": "AGRUPACION X", "candidate_id": "28:1", "votos": 5}]
+    prev_prov = pa.Table.from_pylist([{f.name: r.get(f.name) for f in schema} for r in rows],
+                                     schema=schema)
+    pm_schema = pa.schema([(c, pa.string()) for c in
+                           ("party_raw", "party_family", "party_name", "color_hex")])
+    prev_pm = pa.Table.from_pylist([
+        {"party_raw": "ERC-EH BILDU", "party_family": "EH_BILDU", "party_name": "ERC - EH BILDU",
+         "color_hex": "#FF4D5A"},
+        {"party_raw": "EH BILDU-ERC", "party_family": "EH_BILDU", "party_name": "EH BILDU - ERC",
+         "color_hex": "#8CB500"},
+        {"party_raw": "AGRUP-X", "party_family": "SUMAR", "party_name": "AGRUPACION X",
+         "color_hex": "#FF0B57"}], schema=pm_schema)
+    prev = tmp_path / "prev"
+    prev.mkdir()
+    write_parquet(prev_prov, prev / "results_provincia.parquet")
+    write_parquet(prev_pm, prev / "party_mapping.parquet")
+    live = {name: build.empty_table(level) for level, name in previous.LEVEL_FILES}
+    live["party_mapping.parquet"] = pm_schema.empty_table()
+    out, _, preserved = previous.merge_previous(live, [], prev,
+                                                [("2026_11_29_GEN", "senado")])
+    assert [(p["election_id"], p["chamber"]) for p in preserved] == [("2026_11_29_GEN", "senado")]
+    fam = {r["party_raw"]: r["party_family"] for r in out["results_provincia.parquet"].to_pylist()}
+    assert fam == {"ERC-EH BILDU": "ERC", "EH BILDU-ERC": "EH_BILDU", "AGRUP-X": "SUMAR"}
+    pm = {r["party_raw"]: r["party_family"] for r in out["party_mapping.parquet"].to_pylist()}
+    assert pm == fam

@@ -42,7 +42,7 @@ def secciones_data(ctx: Context, archetype_units: pd.DataFrame, split_cusec: dic
     wides = {e: ctx.wide(e, "cusec") for e in ELECTIONS}
     wides = {e: w for e, w in wides.items() if w is not None}
     if not wides:
-        return {}, {"available": False, "reason": "sin resultados por seccion censal"}
+        return {}, {"available": False, "reason": "sin resultados por sección censal"}
     shares = {e: valid_shares(w) for e, w in wides.items()}
     winners = {e: w[[c for c in w.columns if c.startswith("v_")]].idxmax(axis=1).str[2:] for e, w in wides.items()}
     socio = ctx.socio("cusec")
@@ -79,13 +79,13 @@ def secciones_data(ctx: Context, archetype_units: pd.DataFrame, split_cusec: dic
             f["archetype"] = arch[code]
         prov = code[:2]
         files.setdefault(prov, {"prov_code": prov, "level": "cusec", "parties": SITE_PARTIES,
-                                "pct_base": "% sobre validos; arrays alineados con 'parties'",
+                                "pct_base": "% sobre válidos; arrays alineados con 'parties'",
                                 "geojson": f"geo/secciones/{prov}.geojson", "epistemic_level": "observed",
                                 "elections": sorted(wides), "features": {}})["features"][code] = f
     payloads = {f"secciones_data/{p}.json": obj for p, obj in files.items()}
     index = {"path": "secciones_data/{prov_code}.json", "elections": sorted(wides),
              "provincias": [{"prov_code": p, "n_secciones": len(o["features"])} for p, o in sorted(files.items())],
-             "note": None if E26 in wides else "2026 sin datos por seccion todavia; ver map_municipios.json"}
+             "note": None if E26 in wides else "2026 sin datos por sección todavía; ver map_municipios.json"}
     payloads["secciones_data/index.json"] = index
     return payloads, {"available": True, "n_provincias": len(files), "n_secciones": len(codes),
                       "elections": sorted(wides)}
@@ -210,11 +210,11 @@ def mesas(ctx: Context) -> tuple[dict, pd.DataFrame, dict]:
         payloads[f"mesas/{prov}.json"] = {
             "prov_code": prov, "epistemic_level": "observed", "chamber": "congreso",
             "columns": [c[2:] if c.startswith("v_") else c for c in columns], "vote_columns": PARTIES + ["OTROS"],
-            "anomaly_rule": f"z_global > {Z_ANOMALY}: chi-cuadrado conjunto (reparto de votos validos + "
-                            f"participacion) de la mesa frente al resto de mesas de su seccion, expresado en sigmas; "
-                            f"z_metric/z_signed = metrica que mas se desvia; minimo {MIN_MESA_VOTES} votos",
-            "warning": "Las mesas se asignan por orden alfabetico de apellidos: una anomalia es una rareza "
-                       "estadistica, no un indicio de fraude.",
+            "anomaly_rule": f"z_global > {Z_ANOMALY}: chi-cuadrado conjunto (reparto de votos válidos + "
+                            f"participación) de la mesa frente al resto de mesas de su sección, expresado en sigmas; "
+                            f"z_metric/z_signed = métrica que más se desvía; mínimo {MIN_MESA_VOTES} votos",
+            "warning": "Las mesas se asignan por orden alfabético de apellidos: una anomalía es una rareza "
+                       "estadística, no un indicio de fraude.",
             "elections": els}
     payloads["mesas/index.json"] = {"path": "mesas/{prov_code}.json",
                                     "provincias": sorted(allm["prov_code"].unique().tolist())}

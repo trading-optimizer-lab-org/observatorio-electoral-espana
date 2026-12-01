@@ -43,7 +43,8 @@ def _blocks(w: pd.DataFrame, unit: str) -> tuple[pd.Series, str]:
 
 
 def _estimate(task: dict, n_boot: int, seed: int) -> pd.DataFrame:
-    res = rx.estimate(task["N"], task["X"], task["T"], task["blocks"], n_boot=n_boot, seed=seed)
+    res = rx.estimate(task["N"], task["X"], task["T"], task["blocks"], n_boot=n_boot, seed=seed,
+                      min_rate_ratio=rx.MIN_RATE_RATIO)
     f = rx.result_frame(res, task["groups"], CATEGORIES, "group", "party",
                         drop_cols=True).rename(columns=rx.PROFILE_RENAME)
     return f.assign(**task["meta"], n_blocks=res["n_blocks"])

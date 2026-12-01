@@ -12,24 +12,24 @@ import pandas as pd
 from analysis.data import E23, E26, PARTIES, Context
 
 EXTREMES = [
-    ("renta_alta", "Renta mas alta", "renta_neta_media_persona", "high"),
-    ("renta_baja", "Renta mas baja", "renta_neta_media_persona", "low"),
-    ("envejecidas", "Mas envejecidas (65+)", "pct_65_plus", "high"),
-    ("jovenes", "Mas jovenes (18-29)", "pct_18_29", "high"),
+    ("renta_alta", "Renta más alta", "renta_neta_media_persona", "high"),
+    ("renta_baja", "Renta más baja", "renta_neta_media_persona", "low"),
+    ("envejecidas", "Más envejecidas (65+)", "pct_65_plus", "high"),
+    ("jovenes", "Más jóvenes (18-29)", "pct_18_29", "high"),
     ("pensiones", "Mayor % ingresos por pensiones", "pct_ingresos_pensiones", "high"),
-    ("inmigracion", "Mayor % poblacion extranjera", "pct_extranjeros", "high"),
+    ("inmigracion", "Mayor % población extranjera", "pct_extranjeros", "high"),
     ("universitarios", "Mayor % estudios superiores", "pct_estudios_superiores", "high"),
     ("paro", "Mayor paro registrado (municipal)", "tasa_paro_registrado", "high"),
-    ("rurales", "Mas rurales (menor densidad)", "densidad_hab_km2", "low"),
-    ("urbanas", "Mas urbanas (mayor densidad)", "densidad_hab_km2", "high"),
-    ("renta_al_alza", "Mayor subida de renta en 5 anos", "delta_renta_5y_pct", "high"),
-    ("renta_a_la_baja", "Peor evolucion de renta en 5 anos", "delta_renta_5y_pct", "low"),
-    ("inmigracion_creciente", "Mayor aumento de extranjeros en 5 anos", "delta_extranjeros_5y_pp", "high"),
+    ("rurales", "Más rurales (menor densidad)", "densidad_hab_km2", "low"),
+    ("urbanas", "Más urbanas (mayor densidad)", "densidad_hab_km2", "high"),
+    ("renta_al_alza", "Mayor subida de renta en 5 años", "delta_renta_5y_pct", "high"),
+    ("renta_a_la_baja", "Peor evolución de renta en 5 años", "delta_renta_5y_pct", "low"),
+    ("inmigracion_creciente", "Mayor aumento de extranjeros en 5 años", "delta_extranjeros_5y_pp", "high"),
     ("alquiler", "Mayor % viviendas en alquiler", "pct_viviendas_alquiler", "high"),
     ("propietarios", "Mayor % viviendas en propiedad", "pct_viviendas_propiedad", "high"),
     ("unipersonales", "Mayor % hogares unipersonales", "pct_hogares_unipersonales", "high"),
-    ("hogares_grandes", "Hogares mas grandes", "tamano_medio_hogar", "high"),
-    ("autonomos", "Mayor % autonomos (municipal)", "pct_autonomos_reta", "high"),
+    ("hogares_grandes", "Hogares más grandes", "tamano_medio_hogar", "high"),
+    ("autonomos", "Mayor % autónomos (municipal)", "pct_autonomos_reta", "high"),
     ("agrarias", "Mayor % afiliados agrarios (municipal)", "pct_afiliados_agrario", "high"),
 ]
 TOPS = (1, 5)
@@ -64,7 +64,7 @@ def pooled_shares(w: pd.DataFrame) -> dict[str, float]:
 def run(ctx: Context) -> pd.DataFrame:
     cf = common_frame(ctx)
     if cf is None:
-        ctx.warnings.append("Secciones extremas: sin unidad comun electoral + INE")
+        ctx.warnings.append("Secciones extremas: sin unidad común electoral + INE")
         return pd.DataFrame()
     e_last = cf["elections"][-1]
     rows = []

@@ -23,29 +23,29 @@ from analysis.extreme_sections import RESULT_KEYS, pooled_shares, common_frame
 
 FEATURES = {
     "renta_neta_media_persona": "Renta neta media por persona",
-    "gini": "Indice de Gini",
+    "gini": "Índice de Gini",
     "pct_ingresos_pensiones": "% ingresos por pensiones",
-    "pct_18_29": "% poblacion 18-29",
-    "pct_65_plus": "% poblacion 65+",
-    "pct_extranjeros": "% poblacion extranjera",
+    "pct_18_29": "% población 18-29",
+    "pct_65_plus": "% población 65+",
+    "pct_extranjeros": "% población extranjera",
     "pct_estudios_superiores": "% estudios superiores",
     "tasa_paro_registrado": "Tasa de paro registrado",
     "log_densidad": "Densidad (log)",
     "dist_capital_km": "Distancia a la capital (km)",
     "precio_alquiler_m2": "Alquiler EUR/m2",
-    "delta_renta_5y_pct": "Variacion renta 5 anos (%)",
-    "delta_extranjeros_5y_pp": "Variacion extranjeros 5 anos (pp)",
+    "delta_renta_5y_pct": "Variación renta 5 años (%)",
+    "delta_extranjeros_5y_pp": "Variación extranjeros 5 años (pp)",
     "pct_viviendas_alquiler": "% viviendas en alquiler",
-    "tamano_medio_hogar": "Tamano medio del hogar",
+    "tamano_medio_hogar": "Tamaño medio del hogar",
     "pct_hogares_unipersonales": "% hogares unipersonales",
-    "pct_autonomos_reta": "% autonomos (RETA)",
+    "pct_autonomos_reta": "% autónomos (RETA)",
     "pct_afiliados_agrario": "% afiliados agrarios",
 }
 # pct_viviendas_propiedad queda fuera de los modelos: es casi 1 - alquiler (colinealidad); si entra en
 # deciles y secciones extremas.
 GEO_FEATURES = {"lat": "Latitud", "lon": "Longitud"}
 TARGET_PARTIES = {"PP": "PP", "PSOE": "PSOE", "VOX": "VOX", "SUMAR_PODEMOS": "SUMAR+PODEMOS",
-                  "FRENTE_AMPLIO": "Frente Amplio", "SALF": "Se Acabo la Fiesta", "PARTICIPACION": "Participacion"}
+                  "FRENTE_AMPLIO": "Frente Amplio", "SALF": "Se Acabó la Fiesta", "PARTICIPACION": "Participación"}
 DECILE_VARS = ["renta_neta_media_persona", "pct_ingresos_pensiones", "pct_65_plus", "pct_18_29",
                "pct_extranjeros", "pct_estudios_superiores", "tasa_paro_registrado", "densidad_hab_km2",
                "delta_renta_5y_pct", "delta_extranjeros_5y_pp", "pct_viviendas_alquiler",
@@ -75,9 +75,9 @@ def _targets(cf: dict) -> pd.DataFrame:
 
 def _target_label(name: str) -> str:
     if name.startswith("delta_"):
-        return f"Variacion {TARGET_PARTIES[name[6:]]} 2023->2026 (pp)"
+        return f"Variación {TARGET_PARTIES[name[6:]]} 2023->2026 (pp)"
     p, yr = name.rsplit("_", 1)
-    return f"{TARGET_PARTIES[p]} {yr} (% validos)"
+    return f"{TARGET_PARTIES[p]} {yr} (% válidos)"
 
 
 def _features(socio: pd.DataFrame) -> pd.DataFrame:
@@ -154,7 +154,7 @@ def decile_table(cf: dict) -> pd.DataFrame:
 def run(ctx: Context) -> tuple[pd.DataFrame, pd.DataFrame]:
     cf = common_frame(ctx)
     if cf is None:
-        ctx.warnings.append("SHAP: sin unidad comun electoral + INE")
+        ctx.warnings.append("SHAP: sin unidad común electoral + INE")
         return pd.DataFrame(), pd.DataFrame()
     feats = _features(cf["socio"])
     w = cf["wides"][cf["elections"][-1]]["censo"].astype(float)

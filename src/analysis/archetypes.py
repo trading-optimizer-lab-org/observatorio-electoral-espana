@@ -73,7 +73,7 @@ def describe(z: pd.Series) -> tuple[str, list[dict]]:
 def run(ctx: Context) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
     cf = common_frame(ctx)
     if cf is None:
-        ctx.warnings.append("Arquetipos: sin unidad comun electoral + INE")
+        ctx.warnings.append("Arquetipos: sin unidad común electoral + INE")
         return pd.DataFrame(), pd.DataFrame(), {}
     feats = _matrix(cf["socio"])
     n = len(feats)

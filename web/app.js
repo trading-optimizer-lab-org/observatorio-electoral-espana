@@ -107,7 +107,11 @@ function renderHeadlines(o, comp, a, b) {
   const last = b || a;
   if (last?.participacion_pct != null) {
     cards.push(headline("Participación", fmt.pct(last.participacion_pct),
-      a && b && o.participacion_delta_pp != null ? `${trend(o.participacion_delta_pp, " puntos")} respecto a 2023 (${fmt.pct(a.participacion_pct)})` : `Votaron ${fmt.int(last.votantes)} personas`, "#455a64"));
+      a && b && o.participacion_delta_pp != null
+        ? (o.participacion_2023_comparable_pct != null
+          ? `${trend(o.participacion_delta_pp, " puntos")} respecto a 2023 (${fmt.pct(o.participacion_2023_comparable_pct)}, solo residentes)`
+          : `${trend(o.participacion_delta_pp, " puntos")} respecto a 2023 (${fmt.pct(a.participacion_pct)})`)
+        : `Votaron ${fmt.int(last.votantes)} personas`, "#455a64"));
   }
   const fresh = comp.filter((r) => isParty(r.party) && !(r.pct_2023 > 0) && (r.pct_2026 ?? 0) >= 1).sort((x, y) => y.pct_2026 - x.pct_2026)[0];
   if (fresh) cards.push(headline(`Nueva fuerza: ${esc(pname(fresh.party))}`, fmt.pct(fresh.pct_2026), `de los votos en su primera elección general${fresh.escanos_2026 ? ` · ${fresh.escanos_2026} escaños` : ""}`, color(fresh.party)));
@@ -204,8 +208,9 @@ const METHOD_LABELS = {
 };
 // Los textos del backend son tecnicos: se traducen a palabras llanas para la vista principal.
 const PLAIN = [[/las estimaciones RxC/gi, "las estimaciones"], [/\bel RxC\b/g, "la estimación"], [/\bRxC\b/g, "estimación"],
+  [/(^|[.!?]\s+)?(solo|sólo) las cotas (de )?Duncan[–-]Davis son/gi, (m, p) => (p != null ? `${p}Solo` : "solo") + " el rango seguro es"],
   [/(las |solo las )?cotas (de )?Duncan[–-]Davis/gi, (m) => (/^solo/i.test(m) ? "solo el rango seguro" : "el rango seguro")], [/Duncan[–-]Davis/g, "rango seguro"],
-  [/las cotas/gi, "el rango seguro"], [/el IC bootstrap/gi, "el margen de error"], [/\bIC\b/g, "margen de error"], [/\bbootstrap\b/gi, "remuestreo"],
+  [/(^|[.!?]\s+)?las cotas son/gi, (m, p) => (p != null ? `${p}El` : "el") + " rango seguro es"], [/las cotas/gi, "el rango seguro"], [/el IC bootstrap/gi, "el margen de error"], [/\bIC\b/g, "margen de error"], [/\bbootstrap\b/gi, "remuestreo"],
   [/\bcusec\b/g, "barrio"], [/\bcumun\b/g, "municipio"], [/\bWLS\b/g, "regresión"], [/\bSHAP\b/g, "importancia"],
   [/Inferencia ecol[oó]gica:/gi, "Estimaciones:"], [/data_status='provisional'/g, "el escrutinio sea provisional"], [/->/g, " a "]];
 const plain = (t) => PLAIN.reduce((s, [re, to]) => s.replace(re, to), String(t ?? ""));

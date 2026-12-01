@@ -30,17 +30,26 @@ from analysis.data import CATEGORIES, E23, E26, Context
 log = logging.getLogger(__name__)
 
 NOT_IDENTIFIABLE = [
-    {"variable": "religion", "motivo": "No existe registro censal por seccion; solo encuestas (CIS), excluidas por diseno."},
+    {"variable": "religion", "motivo": "No existe registro censal por sección; solo encuestas (CIS), excluidas por diseño."},
     {"variable": "ideologia_declarada", "motivo": "Solo medible por encuesta; no hay dato administrativo."},
-    {"variable": "sexo", "motivo": "Proporcion ~50/50 casi constante entre secciones: sin varianza territorial "
+    {"variable": "sexo", "motivo": "Proporción ~50/50 casi constante entre secciones: sin varianza territorial "
                                     "las cotas son casi [0,1] y el RxC no identifica nada."},
     {"variable": "voto_individual_de_extranjeros", "motivo": "Los extranjeros no votan en generales; % extranjeros "
                                                             "solo se usa como contexto (deciles), no como grupo votante."},
-    {"variable": "nuevos_votantes_y_fallecidos", "motivo": "La variacion de censo 2023->2026 no se observa por "
+    {"variable": "nuevos_votantes_y_fallecidos", "motivo": "La variación de censo 2023->2026 no se observa por "
                                                           "persona; las transferencias se estiman sobre proporciones de censo."},
 ]
 
-RIDGE = 1e-6
+RIDGE = 1e-6  # suelo numerico; la fuerza real se elige por validacion cruzada (choose_ridge)
+# Rejilla de ridge relativa a la traza de la matriz de Gram (sus autovalores suman 1). Las direcciones con
+# poca variacion entre unidades (autovalores << ridge) se encogen hacia el prior; las bien medidas no.
+RIDGE_GRID = np.r_[RIDGE, np.logspace(-5, 0, 11)]
+CV_FOLDS = 5
+# Perfiles demograficos (edad, estudios): supuesto minimo de plausibilidad. Ningun grupo de millones de
+# personas vota a un partido por debajo de MIN_RATE_RATIO veces su tasa media (salvo que las cotas
+# Duncan-Davis lo obliguen). No se aplica a transferencias, donde los ceros son reales (PNV -> VOX).
+MIN_RATE_RATIO = 0.2
+MIN_RATE_SHARE = 0.005  # solo partidos con >= 0,5 % del censo; por debajo el ruido domina
 BOOT_TOL = 1e-6  # replicas: mueve los IC < 0,02 pp (medido), muy por debajo del ruido Monte Carlo del bootstrap
 EPS = 1e-6
 
@@ -66,8 +75,12 @@ def _project(v: np.ndarray, lb: np.ndarray, ub: np.ndarray) -> np.ndarray:
 
 
 def fit_beta(Q: np.ndarray, B: np.ndarray, lb: np.ndarray, ub: np.ndarray, prior: np.ndarray,
-             max_iter: int = 20000, tol: float = 1e-8, x0: np.ndarray | None = None) -> np.ndarray:
+             max_iter: int = 20000, tol: float = 1e-8, x0: np.ndarray | None = None,
+             ridge: float = RIDGE) -> np.ndarray:
     """min tr(b'Qb) - 2 tr(B'b) + ridge ||b - prior||^2 con filas en simplex y caja Duncan-Davis.
+
+    ridge va en la escala de Q / traza(Q): en la base de autovectores, cada componente se encoge por
+    ev / (ev + ridge), asi que solo actuan sobre las combinaciones de grupos casi colineales.
 
     Problema convexo resuelto por ADMM: el paso cuadratico es exacto (autodescomposicion R x R
     precalculada), asi que converge aunque Q este mal condicionado; el paso de restricciones es la
@@ -78,13 +91,13 @@ def fit_beta(Q: np.ndarray, B: np.ndarray, lb: np.ndarray, ub: np.ndarray, prior
     scale = max(np.trace(Q), 1e-12)
     Qs, Bs = Q / scale, B / scale
     ev, V = np.linalg.eigh(Qs)
-    rho = 2 * np.sqrt(max(ev.min(), 1e-8) * ev.max())
+    rho = 2 * np.sqrt(max(ev.min() + ridge, 1e-8) * (ev.max() + ridge))
 
     def inverse(r):
-        return (V / (2 * ev + 2 * RIDGE + r)) @ V.T
+        return (V / (2 * ev + 2 * ridge + r)) @ V.T
 
     inv = inverse(rho)
-    lin = 2 * Bs + 2 * RIDGE * prior
+    lin = 2 * Bs + 2 * ridge * prior
     z = _project(prior if x0 is None else x0, lb, ub)
     u = np.zeros_like(z)
     for it in range(max_iter):
@@ -137,7 +150,7 @@ def check_inputs(N, X, T, min_units: int = 1) -> str | None:
     if X.ndim != 2 or T.ndim != 2 or len(N) == 0 or len(X) != len(N) or len(T) != len(N):
         return f"sin unidades o formas incoherentes: N{N.shape}, X{X.shape}, T{T.shape}"
     if len(N) < min_units:
-        return f"{len(N)} unidades validas (< {min_units})"
+        return f"{len(N)} unidades válidas (< {min_units})"
     if not (np.isfinite(N).all() and np.isfinite(X).all() and np.isfinite(T).all()):
         return "valores no finitos en N, X o T"
     if (N <= 0).any() or (X.sum(axis=1) <= 0).any() or (T.sum(axis=1) <= 0).any():
@@ -155,7 +168,49 @@ def _valid_units(N: pd.Series, X: pd.DataFrame, T: pd.DataFrame) -> pd.Index:
     return idx[ok.to_numpy()]
 
 
-def estimate(N, X, T, blocks, n_boot: int = 100, seed: int = 0) -> dict:
+def choose_ridge(solve, nb: int, Qb: np.ndarray, Bb: np.ndarray, wb: np.ndarray, seed: int) -> tuple[float, dict]:
+    """Ridge por validacion cruzada dejando fuera bloques enteros (provincias).
+
+    Con grupos casi colineales (tramos de edad que varian 2-4 pp entre secciones) cualquier efecto de
+    contexto ligado a la composicion se atribuye a los individuos y la solucion salta a los vertices
+    (0 % / 100 %). Esa extrapolacion no se sostiene fuera de las provincias donde se ajusto, y la
+    validacion por bloques la penaliza. Regla de una desviacion tipica (emparejada por pliegue): el
+    ridge mas fuerte cuyo error fuera de muestra no es significativamente peor que el minimo. Con datos
+    bien condicionados (transferencias) el error sube enseguida con el ridge y se queda pequeno.
+    """
+    if nb < 3:
+        return RIDGE, {"method": "fixed", "reason": f"{nb} bloques (< 3)"}
+    k = min(CV_FOLDS, nb)
+    fold = np.random.default_rng(seed + 7919).permutation(nb) % k
+    err = np.zeros((len(RIDGE_GRID), k))
+    for f in range(k):
+        val = (fold == f).astype(float)
+        Qv, Bv = np.einsum("b,brs->rs", val, Qb), np.einsum("b,brc->rc", val, Bb)
+        x0 = None
+        for j, lam in enumerate(RIDGE_GRID):
+            b, _, _ = solve(1.0 - val, x0=x0, tol=BOOT_TOL, ridge=lam)
+            x0 = b
+            err[j, f] = (np.sum(b * (Qv @ b)) - 2 * np.sum(Bv * b)) / max(val @ wb, 1e-12)
+    j0 = int(np.argmin(err.mean(axis=1)))
+    pick = j0
+    for j in range(j0 + 1, len(RIDGE_GRID)):
+        d = err[j] - err[j0]
+        if d.mean() > d.std(ddof=1) / np.sqrt(k):
+            break
+        pick = j
+    excess = (err.mean(axis=1) - err[j0].mean()).tolist()
+    return float(RIDGE_GRID[pick]), {"method": "block_cv_1se", "folds": k, "grid": RIDGE_GRID.tolist(),
+                                      "cv_excess": excess, "argmin": float(RIDGE_GRID[j0])}
+
+
+def _implausible(beta: np.ndarray, prior: np.ndarray, ub: np.ndarray, ratio: float) -> float:
+    """Peor deficit de beta frente al suelo min(ratio * tasa media, cota DD superior); <= 0 si lo cumple."""
+    floor = np.minimum(ratio * prior, ub)
+    mask = prior >= MIN_RATE_SHARE
+    return float((floor - beta)[mask].max()) if mask.any() else 0.0
+
+
+def estimate(N, X, T, blocks, n_boot: int = 100, seed: int = 0, min_rate_ratio: float | None = None) -> dict:
     """RxC completo. N (n,), X (n,R), T (n,C) con filas que suman 1; blocks (n,) etiqueta de bloque.
 
     Devuelve cells (R,C) votos estimados con margenes exactos, beta homogenea, cotas DD agregadas,
@@ -183,15 +238,17 @@ def estimate(N, X, T, blocks, n_boot: int = 100, seed: int = 0) -> dict:
     lo_b = np.zeros((nb, R, C))
     hi_b = np.zeros((nb, R, C))
     size_b = np.zeros((nb, R))
+    wb = np.zeros(nb)
     for b in range(nb):
         m = bidx == b
         xw = Xa[m] * w[m, None]
         Qb[b] = xw.T @ Xa[m]
+        wb[b] = w[m].sum()
         Bb[b] = xw.T @ Ta[m]
         agg = dd.aggregate_arrays(N[m], Xa[m], Ta[m])
         lo_b[b], hi_b[b], size_b[b] = agg["votes_lo"], agg["votes_hi"], agg["group_size"]
 
-    def solve(counts, x0=None, tol=1e-8):
+    def solve(counts, x0=None, tol=1e-8, ridge=RIDGE):
         size = np.einsum("b,br->r", counts, size_b)[:, None]
         with np.errstate(divide="ignore", invalid="ignore"):
             lb = np.nan_to_num(np.einsum("b,brc->rc", counts, lo_b) / size, nan=0.0)
@@ -200,10 +257,23 @@ def estimate(N, X, T, blocks, n_boot: int = 100, seed: int = 0) -> dict:
         Bc = np.einsum("b,brc->rc", counts, Bb)
         col = Bc.sum(axis=0) / max(Bc.sum(), 1e-12)
         prior = np.repeat(col[None], R, axis=0)
-        return fit_beta(np.einsum("b,brs->rs", counts, Qb), Bc, lb, ub, prior, x0=x0, tol=tol), lb, ub
+        return fit_beta(np.einsum("b,brs->rs", counts, Qb), Bc, lb, ub, prior, x0=x0, tol=tol, ridge=ridge), lb, ub
 
     ones = np.ones(nb)
-    beta, lb, ub = solve(ones)
+    ridge, ridge_cv = choose_ridge(solve, nb, Qb, Bb, wb, seed)
+    beta, lb, ub = solve(ones, ridge=ridge)
+    ridge_cv["rule"] = "cv"
+    if min_rate_ratio:
+        # Colinealidad + efectos de contexto ligados a la composicion: la solucion salta a los vertices
+        # (0 % / 100 %) y la validacion cruzada no lo detecta (el patron ecologico si predice). Se sube
+        # el ridge por la rejilla hasta que ningun grupo cae bajo el suelo de plausibilidad.
+        prior = np.repeat((Bb.sum(axis=0).sum(axis=0) / max(Bb.sum(), 1e-12))[None], R, axis=0)
+        for lam in RIDGE_GRID[RIDGE_GRID > ridge]:
+            if _implausible(beta, prior, ub, min_rate_ratio) <= 1e-6:
+                break
+            ridge = float(lam)
+            beta, lb, ub = solve(ones, x0=beta, ridge=ridge)
+            ridge_cv["rule"] = f"plausibility_floor_{min_rate_ratio:g}"
     r = N[:, None] * Xa
     c = N[:, None] * Ta
     M = rake(_seed(beta, r, c), r, c)
@@ -216,7 +286,7 @@ def estimate(N, X, T, blocks, n_boot: int = 100, seed: int = 0) -> dict:
     M32, r32, c32 = M.astype(np.float32), r.astype(np.float32), c.astype(np.float32)
     for k in range(n_boot):
         counts = rng.multinomial(nb, ones / nb).astype(float)
-        beta_k, _, _ = solve(counts, x0=beta, tol=BOOT_TOL)
+        beta_k, _, _ = solve(counts, x0=beta, tol=BOOT_TOL, ridge=ridge)
         ratio = ((beta_k + EPS) / (beta + EPS)).astype(np.float32)
         Mk = rake(M32 * ratio[None], r32, c32, max_iter=3, tol=0.0)
         boot[k] = np.einsum("i,irc->rc", counts[bidx].astype(np.float32), Mk, dtype=np.float64)
@@ -245,6 +315,8 @@ def estimate(N, X, T, blocks, n_boot: int = 100, seed: int = 0) -> dict:
         "n_units": int(len(N)),
         "n_blocks": int(nb),
         "n_boot": int(n_boot),
+        "ridge": ridge,
+        "ridge_cv": ridge_cv,
         "active_rows": ar,
         "active_cols": ac,
     }
@@ -353,7 +425,7 @@ def _profiles(ctx: Context, eid: str, diag: dict) -> list[pd.DataFrame]:
                 log.warning("RxC %s omitido: %s", key, problem)
                 continue
             res = estimate(pi["N"][idx], X.loc[idx], pi["T"].loc[idx], pi["wide"].loc[idx, "prov_code"],
-                           n_boot=ctx.n_boot, seed=ctx.seed)
+                           n_boot=ctx.n_boot, seed=ctx.seed, min_rate_ratio=MIN_RATE_RATIO)
         except Exception as exc:  # un group_set roto no debe tumbar los demas ni las transferencias
             diag.setdefault("skipped", []).append({"key": key, "reason": f"error: {exc!r}"})
             log.exception("RxC %s fallo", key)
@@ -364,13 +436,14 @@ def _profiles(ctx: Context, eid: str, diag: dict) -> list[pd.DataFrame]:
                                  unit=pi["unit"], data_status=pi["data_status"],
                                  epistemic_level="ecological_inferred"))
         diag[key] = {"fit_r2": res["fit_r2"], "margin_error": res["margin_error"],
-                     "n_units": res["n_units"], "n_blocks": res["n_blocks"]}
+                     "n_units": res["n_units"], "n_blocks": res["n_blocks"], "ridge": res["ridge"],
+                     "ridge_rule": res["ridge_cv"]["rule"]}
     for name, (X, _src, thr) in pi["contextual"].items():
         key = f"{eid}:{name}"
         try:
             idx = X.index.intersection(_valid_units(pi["N"], X, pi["T"]))
             if len(idx) == 0:
-                diag.setdefault("skipped", []).append({"key": key, "reason": "sin unidades validas"})
+                diag.setdefault("skipped", []).append({"key": key, "reason": "sin unidades válidas"})
                 continue
             f = _observed_profile(pi["N"][idx], X.loc[idx], pi["T"].loc[idx])
             f = f[f["party"].isin(dd.active_categories(pi["N"][idx], pi["T"].loc[idx]))]
@@ -402,7 +475,8 @@ def _transfers(ctx: Context, diag: dict) -> pd.DataFrame:
         censo_2023=ti["censo_2023"], censo_2026=ti["censo_2026"], data_status=ti["data_status"],
         epistemic_level="ecological_inferred")
     diag["transfers"] = {"fit_r2": res["fit_r2"], "margin_error": res["margin_error"],
-                         "n_units": res["n_units"], "n_blocks": res["n_blocks"]}
+                         "n_units": res["n_units"], "n_blocks": res["n_blocks"], "ridge": res["ridge"],
+                         "ridge_rule": res["ridge_cv"]["rule"]}
     return transfers
 
 

@@ -26,7 +26,20 @@ const NICE_NAMES = {
   PP: "PP", PSOE: "PSOE", VOX: "Vox", SUMAR: "Sumar", PODEMOS: "Podemos", ERC: "ERC", JUNTS: "Junts", EH_BILDU: "EH Bildu",
   PNV: "PNV", BNG: "BNG", CC: "Coalición Canaria", UPN: "UPN", FRENTE_AMPLIO: "Frente Amplio", SALF: "Se Acabó la Fiesta",
   SUMAR_PODEMOS: "Sumar + Podemos", ABSTENCION: "Abstención", OTROS: "Otros", PARTICIPACION: "Participación",
+  ASG: "ASG", AHI: "AHI", "A.H.I.": "AHI", "FRENTE OBRERO": "Frente Obrero", GBAI: "Geroa Bai", CUP: "CUP", EXISTE: "Existe",
+  NC: "Nueva Canarias", UPC_CANARIAS: "Unidad del Pueblo Canario", CS: "Ciudadanos", ADELANTE_ANDALUCIA: "Adelante Andalucía",
+  COMPROMIS: "Compromís", PACMA: "PACMA",
 };
+const SMALL = new Set(["de", "del", "la", "las", "el", "los", "y", "e", "por", "en", "para"]);
+// Nombre legible: el de NICE_NAMES o, si viene todo en mayusculas con varias palabras, en tipo titulo.
+export function cleanName(raw) {
+  const t = String(raw ?? "").trim();
+  if (NICE_NAMES[t]) return NICE_NAMES[t];
+  if (/\s/.test(t) && t === t.toUpperCase() && /[A-ZÁÉÍÓÚÑ]/.test(t)) {
+    return t.toLowerCase().split(/\s+/).map((w, i) => (i > 0 && SMALL.has(w) ? w : w.charAt(0).toUpperCase() + w.slice(1))).join(" ");
+  }
+  return t;
+}
 // Orden izquierda-derecha para el hemiciclo. Un partido nuevo que no este aqui va al centro.
 export const IDEOLOGY = ["PODEMOS", "FRENTE_AMPLIO", "SUMAR", "SUMAR_PODEMOS", "EH_BILDU", "BNG", "ERC", "PSOE", "PNV", "JUNTS",
   "CC", "UPN", "PP", "SALF", "VOX"];
@@ -44,7 +57,7 @@ export function color(p) {
 export function pname(p) {
   if (NICE_NAMES[p]) return NICE_NAMES[p];
   const n = state.partyInfo[p]?.name;
-  if (n && n.length <= 28) return n;
+  if (n && n.length <= 28) return cleanName(n);
   return String(p ?? "").replace(/_/g, " ").toLowerCase().replace(/(^|\s)\S/g, (c) => c.toUpperCase());
 }
 export const isParty = (p) => !["ABSTENCION", "PARTICIPACION", "OTROS"].includes(p);
@@ -89,6 +102,7 @@ const FONT = "Inter, system-ui, sans-serif";
 export async function plot(el, data, layout = {}, config = {}) {
   const Plotly = await lib("plotly");
   const base = {
+    separators: ",.",
     font: { family: FONT, size: 13, color: "#1f2933" },
     paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(0,0,0,0)",
     margin: { l: 60, r: 20, t: 20, b: 50 }, hoverlabel: { font: { family: FONT }, bgcolor: "#fff", bordercolor: "#d8dee6" },
@@ -103,9 +117,9 @@ export async function plot(el, data, layout = {}, config = {}) {
     { responsive: true, displaylogo: false, displayModeBar: false, locale: "es", ...config });
 }
 
-const nf0 = new Intl.NumberFormat("es-ES", { maximumFractionDigits: 0 });
-const nf1 = new Intl.NumberFormat("es-ES", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-const nf2 = new Intl.NumberFormat("es-ES", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const nf0 = new Intl.NumberFormat("es-ES", { useGrouping: "always", maximumFractionDigits: 0 });
+const nf1 = new Intl.NumberFormat("es-ES", { useGrouping: "always", minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const nf2 = new Intl.NumberFormat("es-ES", { useGrouping: "always", minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export const fmt = {
   int: (v) => (v == null ? "—" : nf0.format(v)),
   pct: (v, d = 1) => (v == null ? "—" : `${(d === 2 ? nf2 : d === 0 ? nf0 : nf1).format(v)} %`),
@@ -190,6 +204,10 @@ export function trend(v, unit = "") {
 }
 
 // Botones tipo pildora en vez de desplegables. items: [[valor, etiqueta, color?]].
+// Marca una pildora como activa sin disparar su accion.
+export function setPill(el, v) {
+  document.getElementById(el)?.querySelectorAll("button").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.v === String(v))));
+}
 export function pills(el, items, selected, onPick, aria = "") {
   const node = typeof el === "string" ? document.getElementById(el) : el;
   if (!node) return;

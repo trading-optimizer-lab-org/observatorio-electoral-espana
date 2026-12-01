@@ -1,5 +1,5 @@
 // Pestana 4: mapa provincia -> municipio -> seccion censal con Leaflet (canvas) y recuadro de Canarias.
-import { load, lib, fmt, esc, notice, options, pills, color, pname, CCAA, ENTORNO } from "./common.js";
+import { load, lib, fmt, esc, notice, options, pills, setPill, color, pname, CCAA, ENTORNO } from "./common.js";
 
 const METRICS = [
   ["winner", "Quién gana"], ["party", "Voto a un partido"], ["participacion", "Participación"],
@@ -156,9 +156,13 @@ async function openSections(prov, feat) {
     if (feat) map.fitBounds(L.geoJSON(feat).getBounds(), { maxZoom: 13 });
     return;
   }
+  // Intro y "change" del buscador llegan juntos: no cargar la misma provincia dos veces a la vez.
+  if (ui.loadingProv === prov) return;
+  ui.loadingProv = prov;
   const provName = data.prov?.features?.[prov]?.name || prov;
   status(`Cargando los barrios de ${esc(provName)}…`);
   const [geo, sd] = await Promise.all([load(`geo/secciones/${prov}.geojson`), load(`secciones_data/${prov}.json`)]);
+  ui.loadingProv = null;
   [layers.sec, layers.secInset].forEach((l) => l && l.remove());
   layers.sec = layers.secInset = null;
   secData = null;
@@ -184,7 +188,13 @@ async function openSections(prov, feat) {
   layers.sec = L.geoJSON(geo, opts).addTo(map);
   if (geo.is_canarias) layers.secInset = L.geoJSON(geo, opts).addTo(inset);
   const missing26 = !sd.elections?.includes("2026_11_29_GEN");
-  status(`${esc(provName)}: ${fmt.int(geo.features.length)} barrios.${missing26 ? " El 29N 2026 aún no tiene resultados barrio a barrio en esta provincia: con 2026 verás «sin dato»." : ""}`, missing26 ? "warn" : "info");
+  if (missing26 && ui.year !== "2023" && ["winner", "party", "participacion"].includes(ui.metric)) {
+    ui.year = "2023";
+    setPill("map-election", "2023");
+    status(`${esc(provName)}: ${fmt.int(geo.features.length)} barrios. El 29N 2026 aún no tiene resultados por barrio: mostrando 23J 2023.`, "warn");
+  } else {
+    status(`${esc(provName)}: ${fmt.int(geo.features.length)} barrios.${missing26 ? " El 29N 2026 aún no tiene resultados barrio a barrio en esta provincia: con 2026 verás «sin dato»." : ""}`, missing26 ? "warn" : "info");
+  }
   draw();
   map.fitBounds(feat ? L.geoJSON(feat).getBounds() : layers.sec.getBounds(), { maxZoom: 13 });
 }

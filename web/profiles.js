@@ -234,7 +234,7 @@ function renderExtremes() {
   }
   document.getElementById("ext-title").textContent = `${v.label}: el ${ext.top} % más extremo`;
   const part = t.results.find((r) => r.party === "PARTICIPACION");
-  document.getElementById("ext-meta").innerHTML = `${fmt.int(t.n_units)} ${unitLabel(X.unit || "cusec", true)} con ${fmt.int(t.censo)} personas con derecho a voto.`
+  document.getElementById("ext-meta").innerHTML = `${fmt.int(t.n_units)} ${unitLabel(X.granularity?.unit || X.unit || "cusec", true)} con ${fmt.int(t.censo)} personas con derecho a voto.`
     + ` Aquí la media es ${fmtVar(v.variable, t.var_mean)}; en el conjunto de España, ${fmtVar(v.variable, t.var_national_median)}.`
     + (part ? ` Participación: ${fmt.pct(part.pct_2023)} en 2023 y ${fmt.pct(part.pct_2026)} en 2026.` : "");
   const res = t.results.filter((r) => r.party !== "PARTICIPACION");

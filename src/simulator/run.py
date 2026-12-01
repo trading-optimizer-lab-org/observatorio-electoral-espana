@@ -47,6 +47,14 @@ def _pick_scope(rows: list[dict]) -> tuple[list[dict], str]:
     return rows, ",".join(sorted(str(s) for s in scopes))
 
 
+def _pick_scope_by_election(rows: list[dict]) -> list[dict]:
+    """_pick_scope por separado en cada eleccion: cada una puede traer un vote_scope distinto."""
+    out = []
+    for eid in sorted({r.get("election_id") for r in rows}, key=str):
+        out += _pick_scope([r for r in rows if r.get("election_id") == eid])[0]
+    return out
+
+
 def group_circunscripciones(rows: list[dict], key_fn) -> dict:
     """Agrupa filas en {(election_id, circ_id): datos de la circunscripcion}."""
     out: dict = {}
@@ -185,13 +193,13 @@ def _senate_circs(results: Path, municipal: Path) -> tuple[dict, str]:
     insular = ("07", "35", "38")
     circs, used = {}, []
     if results.exists():
-        rows, _ = _pick_scope([r for r in _read_parquet(results) if r.get("chamber") == "senado"])
+        rows = _pick_scope_by_election([r for r in _read_parquet(results) if r.get("chamber") == "senado"])
         circs.update(group_circunscripciones(rows, lambda r: None if r["prov_code"] in insular else r["prov_code"]))
         used.append("results_provincia.parquet")
     if municipal.exists():
         rows = [r for r in _read_parquet(municipal) if r.get("chamber") == "senado" and r.get("prov_code") in insular]
         if rows:
-            rows, _ = _pick_scope(rows)
+            rows = _pick_scope_by_election(rows)
             circs.update(group_circunscripciones(rows, lambda r: island_of(r["cumun"], r["election_id"])))
             used.append("results_municipio.parquet (islas, sin CERA asignable)")
     return circs, " + ".join(used) or "sin datos"

@@ -14,6 +14,8 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
+from .parties import party_family
+
 LEVEL_RANK = {None: -1, "provincia": 0, "municipio": 1, "seccion": 2, "mesa": 3}
 STATUS_RANK = {None: -1, "provisional": 0, "definitive": 1}
 # Del nivel mas fino al mas grueso.
@@ -57,6 +59,25 @@ def _mask(t: pa.Table, groups: list[tuple]) -> pa.ChunkedArray:
     return pc.fill_null(m, False)
 
 
+def _refamily(t: pa.Table, live_fam: dict, prev_names: dict) -> pa.Table:
+    """Recalcula party_family con las reglas actuales: familia del mapeo en vivo si existe; si
+    no, party_family(sigla, nombre); si las reglas dan OTROS se conserva la anterior (pudo venir
+    de la agrupacion oficial de Interior, que no se guarda en la release)."""
+    if t.num_rows == 0:
+        return t
+    cache: dict[tuple, str] = {}
+    out = []
+    for raw, name, old in zip(t["party_raw"].to_pylist(), t["party_name"].to_pylist(),
+                              t["party_family"].to_pylist()):
+        key = (raw, name, old)
+        if key not in cache:
+            fam = live_fam.get(raw) or party_family(raw, name or prev_names.get(raw))
+            cache[key] = fam if fam != "OTROS" or not old else old
+        out.append(cache[key])
+    i = t.schema.get_field_index("party_family")
+    return t.set_column(i, t.schema.field(i), pa.array(out, pa.string()))
+
+
 def load_previous(prev_dir: Path) -> tuple[dict[str, pa.Table], dict]:
     tables = {}
     for _, name in LEVEL_FILES + [(None, "party_mapping.parquet")]:
@@ -93,17 +114,23 @@ def merge_previous(live: dict[str, pa.Table], coverage: list[dict], prev_dir: Pa
     if not preserved:
         return live, coverage, []
     groups = [(p["election_id"], p["chamber"]) for p in preserved]
+    pm = live["party_mapping.parquet"]
+    live_fam = dict(zip(pm["party_raw"].to_pylist(), pm["party_family"].to_pylist()))
+    prev_names = {}
+    if "party_mapping.parquet" in prev:
+        ppm = prev["party_mapping.parquet"]
+        prev_names = dict(zip(ppm["party_raw"].to_pylist(), ppm["party_name"].to_pylist()))
     out = {}
     for _, name in LEVEL_FILES:
         t = live[name]
         keep = t.filter(pc.invert(_mask(t, groups)))
         parts = [keep]
         if name in prev:
-            parts.append(_conform(prev[name].filter(_mask(prev[name], groups)), t.schema))
+            old_rows = _conform(prev[name].filter(_mask(prev[name], groups)), t.schema)
+            parts.append(_refamily(old_rows, live_fam, prev_names))
         out[name] = pa.concat_tables(parts)
-    pm = live["party_mapping.parquet"]
     if "party_mapping.parquet" in prev:
-        old = _conform(prev["party_mapping.parquet"], pm.schema)
+        old = _refamily(_conform(prev["party_mapping.parquet"], pm.schema), live_fam, prev_names)
         used = set()
         for _, name in LEVEL_FILES:
             used |= set(pc.unique(out[name]["party_raw"]).to_pylist())
