@@ -573,3 +573,61 @@ def test_mesa_pair_is_ambiguous():
                       "v_PP": [300, 100], "v_VOX": [100, 300], "v_OTROS": [290, 290]}, index=["a", "b"])
     out = te.mesa_anomalies(m)
     assert out["anomaly"].all() and out["anomaly_ambiguous"].all()
+
+
+# ---------------------------------------------------------------------------- robustez ante huecos del INE
+def _split_demo_years(root, nan_estudios: bool = False) -> None:
+    """Imita el INE real: estudios y alquiler solo en la fila del censo 2021; edad en la del padron 2026."""
+    path = root / "socioeconomic" / "ine_demografia_cusec.parquet"
+    d = pd.read_parquet(path)
+    censo_cols = ["pct_estudios_superiores", "pct_sin_estudios_primaria", "pct_viviendas_alquiler",
+                  "pct_viviendas_propiedad", "tamano_medio_hogar", "pct_hogares_unipersonales"]
+    old = d.assign(year=2021)
+    old[[c for c in d.columns if c not in censo_cols + ["cusec", "cumun", "prov_code", "year"]]] = np.nan
+    new = d.assign(year=2026)
+    new[censo_cols] = np.nan
+    if nan_estudios:
+        old["pct_estudios_superiores"] = np.nan
+    pd.concat([old, new], ignore_index=True).to_parquet(path)
+
+
+def test_latest_coalesces_last_non_null_per_column():
+    from analysis.data import _latest, column_years
+    df = pd.DataFrame({"cusec": ["a", "a", "b"], "year": [2021, 2026, 2026],
+                       "estudios": [30.0, np.nan, 40.0], "edad": [np.nan, 45.0, 50.0]})
+    out = _latest(df, "cusec").set_index("cusec")
+    assert out.loc["a", "estudios"] == 30.0 and out.loc["a", "edad"] == 45.0 and out.loc["a", "year"] == 2026
+    assert column_years(df, "cusec") == {"estudios": 2026, "edad": 2026}
+    assert column_years(df.iloc[:2], "cusec") == {"estudios": 2021, "edad": 2026}
+
+
+def test_ine_columns_from_different_years_reach_rxc(world, tmp_path):
+    from analysis.data import Context
+    write_world(world, tmp_path)
+    _split_demo_years(tmp_path)
+    prof, tr, diag = rx.run(Context(tmp_path, n_boot=3, seed=0))
+    sets = set(prof.loc[prof["election_id"] == E26, "group_set"])
+    assert {"edad", "edad_80", "estudios", "alquiler_decil"} <= sets
+    assert not tr.empty and "skipped" not in diag
+
+
+def test_empty_group_set_does_not_break_others_or_transfers(world, tmp_path):
+    from analysis.data import Context
+    write_world(world, tmp_path)
+    _split_demo_years(tmp_path, nan_estudios=True)  # 'estudios' existe pero con 0 filas validas
+    ctx = Context(tmp_path, n_boot=3, seed=0)
+    assert dd.profile_inputs(ctx, E26)["compositional"]["estudios"][0].empty
+    prof, tr, diag = rx.run(ctx)
+    sets = set(prof.loc[prof["group_type"] == "compositional", "group_set"])
+    assert {"edad", "edad_80"} <= sets and "estudios" not in sets
+    assert {s["key"] for s in diag["skipped"]} == {f"{E23}:estudios", f"{E26}:estudios"}
+    assert not tr.empty and "transfers" in diag and "errors" not in diag
+
+
+def test_estimate_and_fit_beta_reject_empty_inputs():
+    with pytest.raises(ValueError):
+        rx.estimate(np.zeros(0), np.zeros((0, 2)), np.zeros((0, 3)), np.zeros(0))
+    with pytest.raises(ValueError):
+        rx.estimate(np.ones(5), np.c_[np.ones(5), np.zeros(5)], np.full((5, 2), 0.5), np.arange(5))
+    with pytest.raises(ValueError):
+        rx.fit_beta(np.zeros((0, 0)), np.zeros((0, 3)), np.zeros((0, 3)), np.ones((0, 3)), np.zeros((0, 3)))

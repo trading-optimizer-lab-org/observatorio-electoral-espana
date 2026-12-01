@@ -78,6 +78,7 @@ def main(argv: list[str] | None = None) -> int:
     out = step("ecological_rxc", lambda: ecological_rxc.run(ctx))
     if out is not None:
         results["profiles"], results["transfers"], diag = out
+        errors.update({f"ecological_rxc:{k}": v for k, v in diag.get("errors", {}).items()})
     out = step("extreme_sections", lambda: extreme_sections.run(ctx))
     if out is not None:
         results["extremes"] = out
@@ -118,7 +119,7 @@ def main(argv: list[str] | None = None) -> int:
 
     granularity = _granularity(ctx)
     extra = {"errors": errors, "timings_s": timings, "rxc_diagnostics": diag, "parquet_rows": written,
-             "n_boot": args.n_boot, "seed": args.seed,
+             "n_boot": args.n_boot, "seed": args.seed, "socio_years": ctx._cache.get("socio_years", {}),
              "territorial": territorial, "strata_skipped": results.get("strata_skipped", []),
              "status": "ok" if not errors and not ctx.missing else ("partial" if written else "blocked")}
     manifest = step("build_site_data", lambda: build_site_data.build_all(ctx, args.site_dir, results, granularity, extra,

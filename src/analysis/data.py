@@ -67,9 +67,21 @@ def _to_fraction(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def _latest(df: pd.DataFrame, key: str) -> pd.DataFrame:
-    if "year" in df.columns:
-        df = df.sort_values("year").drop_duplicates(key, keep="last")
+    """Una fila por key con el ultimo valor NO nulo de cada columna. Los indicadores del INE no salen todos
+    el mismo ano (p. ej. estudios o alquiler solo en el censo 2021, edad en el padron 2026): quedarse con la
+    fila del ultimo ano dejaba esas columnas vacias. year pasa a ser el ultimo ano con algun dato."""
+    if "year" in df.columns and df[key].duplicated().any():
+        df = df.sort_values("year", kind="stable").groupby(key, sort=False).last().reset_index()
     return df
+
+
+def column_years(df: pd.DataFrame, key: str) -> dict[str, int]:
+    """Ultimo ano con algun dato no nulo por columna (para documentar el coalesce de _latest)."""
+    if "year" not in df.columns:
+        return {}
+    cols = [c for c in df.columns if c not in (key, "year", "cumun", "prov_code")]
+    years = df[cols].notna().mul(df["year"], axis=0).where(df[cols].notna())
+    return {c: int(y) for c, y in years.max().items() if pd.notna(y)}
 
 
 def weighted_groupby_mean(df: pd.DataFrame, cols: list[str], weight: pd.Series, by: pd.Series) -> pd.DataFrame:
@@ -199,6 +211,7 @@ class Context:
             df = self.inputs.get(key)
             if df is None:
                 continue
+            self._cache.setdefault("socio_years", {})[key] = column_years(df, "cusec")
             df = _latest(df, "cusec")
             keep = [c for c in df.columns if c in SOCIO_NUMERIC or c in ("cusec", "poblacion_total")]
             part = df[keep].set_index("cusec")
@@ -249,6 +262,7 @@ class Context:
                         lambda x: x.mode().iat[0] if x.notna().any() else None)
         emp = self.inputs.get("empleo")
         if emp is not None and level in ("cusec", "cumun", "prov_code"):
+            self._cache.setdefault("socio_years", {})["empleo"] = column_years(emp, "cumun")
             e = _to_fraction(_latest(emp, "cumun").set_index("cumun")[[c for c in EMPLEO_NUMERIC if c in emp.columns]].copy())
             e.index = e.index.astype(str)
             if level == "prov_code":

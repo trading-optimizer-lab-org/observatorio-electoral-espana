@@ -63,8 +63,11 @@ def run(ctx: Context) -> tuple[pd.DataFrame, list[dict]]:
                 continue
             sub_idx = st["mask"][st["mask"]].index
             for name, (X, _src) in pi["compositional"].items():
-                idx = X.index.intersection(sub_idx)
-                if len(idx) < MIN_UNITS:
+                idx = rx._valid_units(pi["N"], X, pi["T"]).intersection(sub_idx)
+                problem = rx.check_inputs(pi["N"][idx], X.loc[idx], pi["T"].loc[idx], MIN_UNITS)
+                if problem:
+                    skipped.append({"election_id": eid, "stratum": st["id"], "group_set": name,
+                                    "n_units": len(idx), "reason": problem})
                     continue
                 blocks, block_type = _blocks(pi["wide"].loc[idx], pi["unit"])
                 tasks.append({

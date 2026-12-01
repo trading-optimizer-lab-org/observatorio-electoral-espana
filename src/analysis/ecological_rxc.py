@@ -18,11 +18,15 @@ Doble lectura: P(columna | grupo) y P(grupo | columna).
 """
 from __future__ import annotations
 
+import logging
+
 import numpy as np
 import pandas as pd
 
 from analysis import duncan_davis as dd
 from analysis.data import CATEGORIES, E23, E26, Context
+
+log = logging.getLogger(__name__)
 
 NOT_IDENTIFIABLE = [
     {"variable": "religion", "motivo": "No existe registro censal por seccion; solo encuestas (CIS), excluidas por diseno."},
@@ -68,6 +72,8 @@ def fit_beta(Q: np.ndarray, B: np.ndarray, lb: np.ndarray, ub: np.ndarray, prior
     precalculada), asi que converge aunque Q este mal condicionado; el paso de restricciones es la
     proyeccion exacta _project; rho se reequilibra con los residuos primal/dual. Devuelve un punto factible.
     """
+    if Q.size == 0 or B.size == 0 or Q.shape[0] != B.shape[0]:
+        raise ValueError(f"fit_beta sin datos: Q{Q.shape}, B{B.shape}")
     scale = max(np.trace(Q), 1e-12)
     Qs, Bs = Q / scale, B / scale
     ev, V = np.linalg.eigh(Qs)
@@ -121,6 +127,33 @@ def _derived(cells: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         return cells / cells.sum(axis=-1, keepdims=True), cells / cells.sum(axis=-2, keepdims=True)
 
 
+MIN_UNITS = 20  # por debajo, la regresion ecologica no tiene variacion suficiente entre unidades
+
+
+def check_inputs(N, X, T, min_units: int = 1) -> str | None:
+    """Motivo por el que no se puede estimar, o None si los datos valen."""
+    N, X, T = (np.asarray(a, float) for a in (N, X, T))
+    if X.ndim != 2 or T.ndim != 2 or len(N) == 0 or len(X) != len(N) or len(T) != len(N):
+        return f"sin unidades o formas incoherentes: N{N.shape}, X{X.shape}, T{T.shape}"
+    if len(N) < min_units:
+        return f"{len(N)} unidades validas (< {min_units})"
+    if not (np.isfinite(N).all() and np.isfinite(X).all() and np.isfinite(T).all()):
+        return "valores no finitos en N, X o T"
+    if (N <= 0).any() or (X.sum(axis=1) <= 0).any() or (T.sum(axis=1) <= 0).any():
+        return "unidades con censo nulo o filas de X/T que no suman > 0"
+    if ((N[:, None] * X).sum(axis=0) > 0).sum() < 2:
+        return "menos de 2 grupos con electorado > 0"
+    return None
+
+
+def _valid_units(N: pd.Series, X: pd.DataFrame, T: pd.DataFrame) -> pd.Index:
+    """Unidades con censo > 0 y filas de X y T completas y con suma > 0."""
+    idx = X.index.intersection(T.index).intersection(N.index)
+    n, x, t = N.reindex(idx), X.reindex(idx), T.reindex(idx)
+    ok = (n > 0) & x.notna().all(axis=1) & (x.sum(axis=1) > 0) & t.notna().all(axis=1) & (t.sum(axis=1) > 0)
+    return idx[ok.to_numpy()]
+
+
 def estimate(N, X, T, blocks, n_boot: int = 100, seed: int = 0) -> dict:
     """RxC completo. N (n,), X (n,R), T (n,C) con filas que suman 1; blocks (n,) etiqueta de bloque.
 
@@ -130,6 +163,9 @@ def estimate(N, X, T, blocks, n_boot: int = 100, seed: int = 0) -> dict:
     N = np.asarray(N, float)
     X = np.asarray(X, float)
     T = np.asarray(T, float)
+    problem = check_inputs(N, X, T)
+    if problem:
+        raise ValueError(f"estimate: {problem}")
     X = X / X.sum(axis=1, keepdims=True)
     T = T / T.sum(axis=1, keepdims=True)
     R_full, C_full = X.shape[1], T.shape[1]
@@ -280,39 +316,86 @@ def _observed_profile(N, X: pd.DataFrame, T: pd.DataFrame) -> pd.DataFrame:
     })
 
 
+def _profiles(ctx: Context, eid: str, diag: dict) -> list[pd.DataFrame]:
+    profiles = []
+    pi = dd.profile_inputs(ctx, eid)
+    if pi is None:
+        return profiles
+    for name, (X, _src) in pi["compositional"].items():
+        key = f"{eid}:{name}"
+        try:
+            idx = _valid_units(pi["N"], X, pi["T"])
+            problem = check_inputs(pi["N"][idx], X.loc[idx], pi["T"].loc[idx], MIN_UNITS)
+            if problem:
+                diag.setdefault("skipped", []).append({"key": key, "reason": problem, "n_units": len(idx)})
+                log.warning("RxC %s omitido: %s", key, problem)
+                continue
+            res = estimate(pi["N"][idx], X.loc[idx], pi["T"].loc[idx], pi["wide"].loc[idx, "prov_code"],
+                           n_boot=ctx.n_boot, seed=ctx.seed)
+        except Exception as exc:  # un group_set roto no debe tumbar los demas ni las transferencias
+            diag.setdefault("skipped", []).append({"key": key, "reason": f"error: {exc!r}"})
+            log.exception("RxC %s fallo", key)
+            continue
+        f = result_frame(res, list(X.columns), CATEGORIES, "group", "party").rename(columns=PROFILE_RENAME)
+        profiles.append(f.assign(election_id=eid, group_set=name, group_type="compositional",
+                                 unit=pi["unit"], data_status=pi["data_status"],
+                                 epistemic_level="ecological_inferred"))
+        diag[key] = {"fit_r2": res["fit_r2"], "margin_error": res["margin_error"],
+                     "n_units": res["n_units"], "n_blocks": res["n_blocks"]}
+    for name, (X, _src, thr) in pi["contextual"].items():
+        key = f"{eid}:{name}"
+        try:
+            idx = X.index.intersection(_valid_units(pi["N"], X, pi["T"]))
+            if len(idx) == 0:
+                diag.setdefault("skipped", []).append({"key": key, "reason": "sin unidades validas"})
+                continue
+            f = _observed_profile(pi["N"][idx], X.loc[idx], pi["T"].loc[idx])
+        except Exception as exc:
+            diag.setdefault("skipped", []).append({"key": key, "reason": f"error: {exc!r}"})
+            log.exception("Perfil %s fallo", key)
+            continue
+        f["threshold_max"] = f["group"].map(dict(zip(X.columns, thr)))
+        profiles.append(f.assign(election_id=eid, group_set=name, group_type="contextual_decile",
+                                 unit=pi["unit"], data_status=pi["data_status"], epistemic_level="observed"))
+    return profiles
+
+
+def _transfers(ctx: Context, diag: dict) -> pd.DataFrame:
+    ti = dd.transfer_inputs(ctx)
+    if ti is None:
+        return pd.DataFrame()
+    problem = check_inputs(ti["N"], ti["X"], ti["T"], MIN_UNITS)
+    if problem:
+        diag.setdefault("skipped", []).append({"key": "transfers", "reason": problem})
+        log.warning("Transferencias omitidas: %s", problem)
+        return pd.DataFrame()
+    res = estimate(ti["N"], ti["X"], ti["T"], ti["prov_code"], n_boot=ctx.n_boot, seed=ctx.seed)
+    transfers = result_frame(res, CATEGORIES, CATEGORIES, "origin", "destination").rename(columns=TRANSFER_RENAME)
+    transfers["is_loyalty"] = transfers["origin"] == transfers["destination"]
+    transfers = transfers.assign(
+        origin_election=E23, destination_election=E26, unit=ti["unit"],
+        censo_2023=ti["censo_2023"], censo_2026=ti["censo_2026"], data_status=ti["data_status"],
+        epistemic_level="ecological_inferred")
+    diag["transfers"] = {"fit_r2": res["fit_r2"], "margin_error": res["margin_error"],
+                         "n_units": res["n_units"], "n_blocks": res["n_blocks"]}
+    return transfers
+
+
 def run(ctx: Context) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+    """Perfiles por eleccion y transferencias en bloques protegidos por separado: un fallo en uno queda
+    registrado en diag["skipped"] o diag["errors"] y no impide calcular el resto."""
     profiles, diag = [], {}
     for eid in ctx.available_elections():
-        pi = dd.profile_inputs(ctx, eid)
-        if pi is None:
-            continue
-        for name, (X, _src) in pi["compositional"].items():
-            idx = X.index
-            res = estimate(pi["N"][idx], X, pi["T"].loc[idx], pi["wide"].loc[idx, "prov_code"],
-                           n_boot=ctx.n_boot, seed=ctx.seed)
-            f = result_frame(res, list(X.columns), CATEGORIES, "group", "party").rename(columns=PROFILE_RENAME)
-            profiles.append(f.assign(election_id=eid, group_set=name, group_type="compositional",
-                                     unit=pi["unit"], data_status=pi["data_status"],
-                                     epistemic_level="ecological_inferred"))
-            diag[f"{eid}:{name}"] = {"fit_r2": res["fit_r2"], "margin_error": res["margin_error"],
-                                     "n_units": res["n_units"], "n_blocks": res["n_blocks"]}
-        for name, (X, _src, thr) in pi["contextual"].items():
-            idx = X.index
-            f = _observed_profile(pi["N"][idx], X, pi["T"].loc[idx])
-            f["threshold_max"] = f["group"].map(dict(zip(X.columns, thr)))
-            profiles.append(f.assign(election_id=eid, group_set=name, group_type="contextual_decile",
-                                     unit=pi["unit"], data_status=pi["data_status"], epistemic_level="observed"))
-    transfers = pd.DataFrame()
-    ti = dd.transfer_inputs(ctx)
-    if ti is not None:
-        res = estimate(ti["N"], ti["X"], ti["T"], ti["prov_code"], n_boot=ctx.n_boot, seed=ctx.seed)
-        transfers = result_frame(res, CATEGORIES, CATEGORIES, "origin", "destination").rename(columns=TRANSFER_RENAME)
-        transfers["is_loyalty"] = transfers["origin"] == transfers["destination"]
-        transfers = transfers.assign(
-            origin_election=E23, destination_election=E26, unit=ti["unit"],
-            censo_2023=ti["censo_2023"], censo_2026=ti["censo_2026"], data_status=ti["data_status"],
-            epistemic_level="ecological_inferred")
-        diag["transfers"] = {"fit_r2": res["fit_r2"], "margin_error": res["margin_error"],
-                             "n_units": res["n_units"], "n_blocks": res["n_blocks"]}
+        try:
+            profiles += _profiles(ctx, eid, diag)
+        except Exception as exc:
+            diag.setdefault("errors", {})[f"profiles:{eid}"] = repr(exc)
+            log.exception("Perfiles %s fallaron", eid)
+    try:
+        transfers = _transfers(ctx, diag)
+    except Exception as exc:
+        diag.setdefault("errors", {})["transfers"] = repr(exc)
+        log.exception("Transferencias fallaron")
+        transfers = pd.DataFrame()
     prof = pd.concat(profiles, ignore_index=True) if profiles else pd.DataFrame()
     return prof, transfers, diag
