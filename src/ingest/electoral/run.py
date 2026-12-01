@@ -9,11 +9,12 @@ import argparse
 import datetime as dt
 import json
 import logging
+import os
 from pathlib import Path
 
 import pyarrow as pa
 
-from . import build, difusion_29n, mirrors
+from . import build, difusion_29n, mirrors, previous
 from .common import ELECTIONS, http_get, new_client, sha256_file, write_parquet
 from .infoelectoral_dat import parse_mesa_zip
 from .parties import build_mapping
@@ -253,16 +254,24 @@ def main(argv=None) -> int:
     build.FAMILIES.update({m["party_raw"]: m["party_family"] for m in mapping})
     build.NAMES.update({m["party_raw"]: m["party_name"] for m in mapping})
     tables, coverage = build_tables(groups)
-    files = {}
+    final = {}
     for level, name in OUTPUTS.items():
         parts = [t for t in tables[level] if t.num_rows]
-        t = pa.concat_tables(parts) if parts else build.empty_table(level)
+        final[name] = pa.concat_tables(parts) if parts else build.empty_table(level)
+    final["party_mapping.parquet"] = pa.Table.from_pylist(mapping, schema=pa.schema(
+        [(c, pa.string()) for c in ("party_raw", "party_family", "party_name", "color_hex")]))
+    preserved = []
+    prev_dir = os.environ.get("ELECTORAL_PREVIOUS_DIR")
+    if prev_dir and Path(prev_dir).is_dir():
+        final, coverage, preserved = previous.merge_previous(
+            final, coverage, Path(prev_dir), [(g["election_id"], g["chamber"]) for g in groups])
+        for p in preserved:
+            log.warning("Preservado de la release anterior: %s %s (%s)", p["election_id"],
+                        p["chamber"], p["previous_finest_level"])
+    files = {}
+    for name, t in final.items():
         write_parquet(t, out_dir / name)
         files[name] = t.num_rows
-    pm = pa.Table.from_pylist(mapping, schema=pa.schema(
-        [(c, pa.string()) for c in ("party_raw", "party_family", "party_name", "color_hex")]))
-    write_parquet(pm, out_dir / "party_mapping.parquet")
-    files["party_mapping.parquet"] = pm.num_rows
     manifest = {
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
         "pipeline": "ingest.electoral.run",
@@ -271,7 +280,11 @@ def main(argv=None) -> int:
         "coverage": coverage,
         "difusion_29n": extra,
         "files": {n: {"rows": r, "sha256": sha256_file(out_dir / n)} for n, r in files.items()},
-        "limitations": limitations(coverage, extra),
+        "preserved_from_previous_release": preserved,
+        "limitations": limitations(coverage, extra) + [
+            f"{p['election_id']} {p['chamber']}: filas tomadas de la release anterior "
+            f"({p['previous_generated_at']}); en vivo: {p['live_finest_level'] or 'sin datos'}."
+            for p in preserved],
         "raw_files_on_disk": "ninguno (descarga en memoria)",
     }
     (out_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2),

@@ -380,3 +380,79 @@ def test_cera_insular_no_se_duplica():
                                  "10032307.DAT": f10}), "2023_07_23_GEN", "senado",
                            "definitive", "test")
     assert ub.cera_votes == {("35", "PP", "351001"): 7}
+
+
+# ---------- fallback ELECTORAL_PREVIOUS_DIR (403 en GitHub Actions) ----------
+
+def _run_main(monkeypatch, out_dir, with_2026: bool):
+    import json
+
+    from ingest.electoral import run
+
+    def g23(client, att):
+        ub, pb = parse_mesa_zip(congreso_zip(), "2023_07_23_GEN", "congreso", "definitive", "t")
+        return [{"election_id": "2023_07_23_GEN", "chamber": "congreso", "units": ub,
+                 "province": pb},
+                {"election_id": "2023_07_23_GEN", "chamber": "senado", "units": None,
+                 "province": None}]
+
+    def g26(client, att, raw):
+        out = []
+        for chamber in ("congreso", "senado"):
+            ub = pb = None
+            if with_2026 and chamber == "congreso":
+                ub, pb = parse_mesa_zip(congreso_zip(), "2026_11_29_GEN", chamber,
+                                        "provisional", "t")
+            out.append({"election_id": "2026_11_29_GEN", "chamber": chamber, "units": ub,
+                        "province": pb})
+        return out, {}
+
+    monkeypatch.setattr(run, "new_client", lambda: None)
+    monkeypatch.setattr(run, "fetch_difusion", lambda c, a: None)
+    monkeypatch.setattr(run, "ingest_2023", g23)
+    monkeypatch.setattr(run, "ingest_2026", g26)
+    assert run.main(["--output-dir", str(out_dir)]) == 0
+    return json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+
+
+def _groups(path):
+    t = pq.read_table(path, columns=["election_id", "chamber"])
+    return {(r["election_id"], r["chamber"]) for r in t.to_pylist()}
+
+
+def test_previous_dir_preserva_convocatoria_bloqueada(tmp_path, monkeypatch):
+    prev, out = tmp_path / "prev", tmp_path / "out"
+    monkeypatch.delenv("ELECTORAL_PREVIOUS_DIR", raising=False)
+    _run_main(monkeypatch, prev, with_2026=True)
+    assert ("2026_11_29_GEN", "congreso") in _groups(prev / "results_mesa.parquet")
+    prev_rows = {n: pq.read_table(prev / n).num_rows
+                 for n in ("results_mesa.parquet", "results_seccion.parquet",
+                           "results_municipio.parquet", "results_provincia.parquet")}
+
+    # Segunda ejecucion: el 29N responde 403 (sin datos en vivo); el 23J si llega.
+    monkeypatch.setenv("ELECTORAL_PREVIOUS_DIR", str(prev))
+    manifest = _run_main(monkeypatch, out, with_2026=False)
+    preserved = manifest["preserved_from_previous_release"]
+    assert [(p["election_id"], p["chamber"]) for p in preserved] == [
+        ("2026_11_29_GEN", "congreso")]
+    assert preserved[0]["live_finest_level"] is None
+    assert preserved[0]["previous_finest_level"] == "mesa"
+    cov = {(c["election_id"], c["chamber"]): c for c in manifest["coverage"]}
+    assert cov[("2026_11_29_GEN", "congreso")]["preserved_from_previous_release"] is True
+    # Mismas filas que la release anterior: el 23J en vivo no se duplica y el 29N se conserva.
+    for name, n in prev_rows.items():
+        assert pq.read_table(out / name).num_rows == n, name
+        assert pq.read_table(out / name).schema == pq.read_table(prev / name).schema
+    assert ("2026_11_29_GEN", "congreso") in _groups(out / "results_provincia.parquet")
+    pm = pq.read_table(out / "party_mapping.parquet").column("party_raw").to_pylist()
+    assert {"PP", "PSC"} <= set(pm)
+
+
+def test_previous_dir_no_pisa_datos_en_vivo_mejores(tmp_path, monkeypatch):
+    prev, out = tmp_path / "prev", tmp_path / "out"
+    monkeypatch.delenv("ELECTORAL_PREVIOUS_DIR", raising=False)
+    _run_main(monkeypatch, prev, with_2026=False)
+    monkeypatch.setenv("ELECTORAL_PREVIOUS_DIR", str(prev))
+    manifest = _run_main(monkeypatch, out, with_2026=True)
+    assert manifest["preserved_from_previous_release"] == []
+    assert ("2026_11_29_GEN", "congreso") in _groups(out / "results_mesa.parquet")
