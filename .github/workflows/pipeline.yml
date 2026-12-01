@@ -1,0 +1,304 @@
+name: Pipeline de datos y web
+
+on:
+  workflow_dispatch:
+    inputs:
+      force_refresh_all:
+        description: "Volver a descargar todo (socioeconomico, geo y 2023) en vez de reutilizar la release data-latest"
+        type: boolean
+        default: false
+      skip_geo:
+        description: "Reutilizar siempre las geometrias de la release, aunque se fuerce el resto"
+        type: boolean
+        default: false
+  schedule:
+    # Lunes 06:00 UTC: detecta cuando Interior publique el escrutinio definitivo del 29N 2026.
+    - cron: "0 6 * * 1"
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  PYTHONPATH: src
+  GH_TOKEN: ${{ github.token }}
+  RELEASE_TAG: data-latest
+  # En schedule no hay inputs: force_refresh_all vale falso y se reutiliza la cache.
+  FORCE_REFRESH_ALL: ${{ inputs.force_refresh_all == true }}
+  SKIP_GEO: ${{ inputs.skip_geo == true }}
+
+jobs:
+  ingest-electoral:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      OUT: data/processed/electoral
+      # Ultima ingesta publicada, por si el ingestor quiere reutilizar 2023 en vez de bajarlo.
+      ELECTORAL_PREVIOUS_DIR: data/release_cache/electoral
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Traer ingesta electoral anterior de la release
+        if: env.FORCE_REFRESH_ALL != 'true'
+        run: |
+          mkdir -p "$ELECTORAL_PREVIOUS_DIR"
+          gh release download "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" -D "$ELECTORAL_PREVIOUS_DIR" --clobber \
+            -p 'results_*.parquet' -p party_mapping.parquet -p manifest_electoral.json \
+            || echo "Sin datos electorales previos en la release."
+          if [ -f "$ELECTORAL_PREVIOUS_DIR/manifest_electoral.json" ]; then
+            mv "$ELECTORAL_PREVIOUS_DIR/manifest_electoral.json" "$ELECTORAL_PREVIOUS_DIR/manifest.json"
+          fi
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Instalar dependencias
+        run: uv sync --frozen || uv sync
+
+      - name: Ingesta electoral (23J 2023 + 29N 2026)
+        run: uv run python -m ingest.electoral.run --output-dir "$OUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: electoral-data
+          path: data/processed/electoral
+          if-no-files-found: error
+          retention-days: 3
+
+  ingest-socioeconomic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      source: ${{ steps.reuse.outputs.hit == 'true' && 'release' || 'fresh' }}
+    env:
+      OUT: data/processed/socioeconomic
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Reutilizar desde la release data-latest
+        id: reuse
+        if: env.FORCE_REFRESH_ALL != 'true'
+        run: |
+          mkdir -p "$OUT"
+          gh release download "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" -D "$OUT" --clobber \
+            -p ine_renta_cusec.parquet -p ine_demografia_cusec.parquet \
+            -p empleo_vivienda_mun.parquet -p manifest_socioeconomic.json || true
+          for f in ine_renta_cusec.parquet ine_demografia_cusec.parquet empleo_vivienda_mun.parquet manifest_socioeconomic.json; do
+            if [ ! -f "$OUT/$f" ]; then
+              echo "Falta $f en la release: se re-ingesta."
+              rm -rf "$OUT"
+              exit 0
+            fi
+          done
+          mv "$OUT/manifest_socioeconomic.json" "$OUT/manifest.json"
+          echo "hit=true" >> "$GITHUB_OUTPUT"
+
+      - uses: astral-sh/setup-uv@v5
+        if: steps.reuse.outputs.hit != 'true'
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Instalar dependencias
+        if: steps.reuse.outputs.hit != 'true'
+        run: uv sync --frozen || uv sync
+
+      - name: Ingesta socioeconomica (INE, SEPE, MIVAU)
+        if: steps.reuse.outputs.hit != 'true'
+        run: uv run python -m ingest.socioeconomic.run --output-dir "$OUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: socioeconomic-data
+          path: data/processed/socioeconomic
+          if-no-files-found: error
+          retention-days: 3
+
+  ingest-geo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      source: ${{ steps.reuse.outputs.hit == 'true' && 'release' || 'fresh' }}
+    env:
+      OUT: data/processed/geo
+      WEB_GEO: web/site_data/geo
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Reutilizar desde la release data-latest
+        id: reuse
+        if: env.FORCE_REFRESH_ALL != 'true' || env.SKIP_GEO == 'true'
+        run: |
+          mkdir -p "$OUT" "$WEB_GEO"
+          gh release download "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" -D "$OUT" --clobber \
+            -p geo_features_cusec.parquet -p manifest_geo.json || true
+          gh release download "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" -D "$WEB_GEO" --clobber \
+            -p provincias.geojson -p municipios.geojson || true
+          gh release download "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP" --clobber \
+            -p web_geo_secciones.tar.gz || true
+          if [ -f "$RUNNER_TEMP/web_geo_secciones.tar.gz" ]; then
+            tar -xzf "$RUNNER_TEMP/web_geo_secciones.tar.gz" -C "$WEB_GEO"
+          fi
+          for f in "$OUT/geo_features_cusec.parquet" "$OUT/manifest_geo.json" "$WEB_GEO/provincias.geojson" "$WEB_GEO/municipios.geojson" "$WEB_GEO/secciones/index.json"; do
+            if [ ! -f "$f" ]; then
+              echo "Falta $f en la release: se re-ingesta."
+              rm -rf "$OUT" "$WEB_GEO"
+              exit 0
+            fi
+          done
+          mv "$OUT/manifest_geo.json" "$OUT/manifest.json"
+          echo "hit=true" >> "$GITHUB_OUTPUT"
+
+      - uses: astral-sh/setup-uv@v5
+        if: steps.reuse.outputs.hit != 'true'
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Instalar dependencias
+        if: steps.reuse.outputs.hit != 'true'
+        run: uv sync --frozen || uv sync
+
+      - name: Ingesta cartografica
+        if: steps.reuse.outputs.hit != 'true'
+        run: uv run python -m ingest.geo.run --output-dir "$OUT" --web-geo-dir "$WEB_GEO"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: geo-data
+          path: data/processed/geo
+          if-no-files-found: error
+          retention-days: 3
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-geo
+          path: web/site_data/geo
+          if-no-files-found: error
+          retention-days: 3
+
+  analyze-and-build:
+    needs: [ingest-electoral, ingest-socioeconomic, ingest-geo]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      SOCIO_SOURCE: ${{ needs.ingest-socioeconomic.outputs.source }}
+      GEO_SOURCE: ${{ needs.ingest-geo.outputs.source }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Instalar dependencias
+        run: uv sync --frozen || uv sync
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: electoral-data
+          path: data/processed/electoral
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: socioeconomic-data
+          path: data/processed/socioeconomic
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: geo-data
+          path: data/processed/geo
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-geo
+          path: web/site_data/geo
+
+      - name: Simulador (simulator_base.json)
+        run: uv run python -m simulator.run
+
+      - name: Analisis (Duncan-Davis, RxC, extremas, SHAP) y JSON de la web
+        run: uv run python -m analysis.run
+
+      - name: Tests de integridad antes de publicar
+        # Exit 5 = no se ha recogido ningun test: no es un fallo.
+        run: uv run pytest -q || [ $? -eq 5 ]
+
+      - name: Preparar ficheros de la release
+        run: |
+          STAGE="$RUNNER_TEMP/release"
+          mkdir -p "$STAGE"
+          # Los nombres de Parquet son unicos entre dominios; los manifest.json se renombran.
+          cp data/processed/electoral/*.parquet "$STAGE"/
+          cp data/processed/electoral/manifest.json "$STAGE/manifest_electoral.json"
+          if [ "$SOCIO_SOURCE" = "fresh" ]; then
+            cp data/processed/socioeconomic/*.parquet "$STAGE"/
+            cp data/processed/socioeconomic/manifest.json "$STAGE/manifest_socioeconomic.json"
+          fi
+          if [ "$GEO_SOURCE" = "fresh" ]; then
+            cp data/processed/geo/*.parquet "$STAGE"/
+            cp data/processed/geo/manifest.json "$STAGE/manifest_geo.json"
+            cp web/site_data/geo/*.geojson "$STAGE"/
+            # Secciones censales por provincia para el mapa: un solo asset en vez de 53 ficheros.
+            if [ -d web/site_data/geo/secciones ]; then
+              tar -czf "$STAGE/web_geo_secciones.tar.gz" -C web/site_data/geo secciones
+            fi
+          fi
+          cp data/processed/analysis/*.parquet "$STAGE"/
+          [ -f data/processed/analysis/manifest.json ] && cp data/processed/analysis/manifest.json "$STAGE/manifest_analysis.json"
+          [ -f web/site_data/manifest.json ] && cp web/site_data/manifest.json "$STAGE/manifest_site.json"
+          ls -la "$STAGE"
+
+      - name: Publicar en la release data-latest
+        run: |
+          STAGE="$RUNNER_TEMP/release"
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" \
+              --title "Datos del Observatorio (ultima version)" --notes "Creando..."
+          fi
+          gh release upload "$RELEASE_TAG" "$STAGE"/* --clobber
+
+          TOTAL_MB=$(gh release view "$RELEASE_TAG" --json assets --jq '[.assets[].size] | add / 1048576 | . * 10 | round / 10')
+          NOTES="$RUNNER_TEMP/notes.md"
+          {
+            echo "Parquet (zstd) y manifiestos del Observatorio Electoral de España: 23J 2023 y 29N 2026."
+            echo
+            echo "- Actualizado: $(date -u '+%Y-%m-%d %H:%M UTC')"
+            echo "- Tamaño total de la release: ${TOTAL_MB} MB"
+            echo "- Electoral: re-ingestado en esta ejecución"
+            echo "- Socioeconómico: $([ "$SOCIO_SOURCE" = fresh ] && echo 're-ingestado' || echo 'reutilizado de la versión anterior')"
+            echo "- Cartografía: $([ "$GEO_SOURCE" = fresh ] && echo 're-ingestada' || echo 'reutilizada de la versión anterior')"
+            echo "- Ejecución: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "- Commit: $GITHUB_SHA"
+          } > "$NOTES"
+          gh release edit "$RELEASE_TAG" --notes-file "$NOTES"
+
+      - name: Comprobar contenido de la web
+        run: |
+          [ -f web/site_data/geo/secciones/index.json ] || echo "::warning::Falta web/site_data/geo/secciones/: el mapa no bajara a seccion censal."
+          [ -d web/site_data/mesas ] || echo "::warning::Falta web/site_data/mesas/: el buscador de mesas no tendra datos."
+          du -sh web/
+
+      # Sube web/ entero, incluidos site_data/geo/secciones/ y site_data/mesas/.
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/
+
+  deploy-pages:
+    needs: [analyze-and-build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
