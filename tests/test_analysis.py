@@ -24,23 +24,32 @@ ANOMALY_MESA = "0100101001A"  # mesa con 40 % del voto PP desviado a VOX en 2023
 SENATE_SHIFT = 0.3  # en el Senado el 30 % de los votantes de SUMAR elige al candidato del PSOE
 
 
+K = len(CATEGORIES)  # 13: PP PSOE VOX SUMAR FA PODEMOS SALF ERC JUNTS BILDU PNV OTROS ABST
+NEW_2026 = ["FRENTE_AMPLIO", "SALF"]  # no concurren en 2023
+FA, SALF = CATEGORIES.index("FRENTE_AMPLIO"), CATEGORIES.index("SALF")
+ACTIVE_23 = [i for i, c in enumerate(CATEGORIES) if c not in NEW_2026]
+
+
 def _true_age_matrix() -> np.ndarray:
     m = np.array([
-        # PP  PSOE VOX SUMAR POD ERC JUNTS BILDU PNV OTROS ABST
-        [12, 14, 16, 12, 1, 2, 1, 1, 1, 5, 35],
-        [22, 20, 14, 10, 1, 2, 2, 1, 1, 4, 23],
-        [30, 26, 11, 7, 1, 2, 2, 1, 1, 3, 16],
-        [38, 32, 5, 3, 0.5, 1.5, 1.5, 0.5, 0.5, 2.5, 15],
+        # PP  PSOE VOX SUMAR FA POD SALF ERC JUNTS BILDU PNV OTROS ABST
+        [12, 14, 16, 12, 0, 1, 0, 2, 1, 1, 1, 5, 35],
+        [22, 20, 14, 10, 0, 1, 0, 2, 2, 1, 1, 4, 23],
+        [30, 26, 11, 7, 0, 1, 0, 2, 2, 1, 1, 3, 16],
+        [38, 32, 5, 3, 0, 0.5, 0, 1.5, 1.5, 0.5, 0.5, 2.5, 15],
     ], dtype=float)
     return m / m.sum(axis=1, keepdims=True)
 
 
 def _true_transfer_matrix() -> np.ndarray:
-    t = np.full((11, 11), 0.01)
+    t = np.full((K, K), 0.01)
     np.fill_diagonal(t, 0.75)
-    t[3, 4] = 0.15  # SUMAR -> PODEMOS (PODEMOS no concurre en 2023 dentro de SUMAR)
+    t[3, 5] = 0.15  # SUMAR -> PODEMOS (PODEMOS no concurre en 2023 dentro de SUMAR)
     t[0, 2] = 0.08  # PP -> VOX
-    t[10, 10] = 0.85
+    t[3, FA] = 0.30  # SUMAR -> FRENTE_AMPLIO (partido nuevo en 2026)
+    t[1, FA] = 0.05  # PSOE -> FRENTE_AMPLIO
+    t[2, SALF] = 0.12  # VOX -> SALF
+    t[K - 1, K - 1] = 0.85
     return t / t.sum(axis=1, keepdims=True)
 
 
@@ -48,7 +57,7 @@ def make_world(seed: int = 7) -> dict:
     """Electorado por seccion, voto individual 2023 por edad y transicion individual 2023->2026."""
     rng = np.random.default_rng(seed)
     P_age, P_tr = _true_age_matrix(), _true_transfer_matrix()
-    recs, truth_age, truth_tr = [], np.zeros((4, 11)), np.zeros((11, 11))
+    recs, truth_age, truth_tr = [], np.zeros((4, K)), np.zeros((K, K))
     for p in range(N_PROV):
         prov = f"{p + 1:02d}"
         ccaa = f"{p // 3 + 1:02d}"
@@ -61,13 +70,13 @@ def make_world(seed: int = 7) -> dict:
                 shares = rng.dirichlet(np.array([3, 4, 5, 2]) * (1 + 3 * np.array([1 - old, 1 - old, 0.5, old])) * 2)
                 N = int(rng.integers(500, 1500))
                 ng = rng.multinomial(N, shares)
-                v23 = np.zeros(11, int)
+                v23 = np.zeros(K, int)
                 for g in range(4):
                     cg = rng.multinomial(ng[g], P_age[g])
                     truth_age[g] += cg
                     v23 += cg
-                v26 = np.zeros(11, int)
-                for a in range(11):
+                v26 = np.zeros(K, int)
+                for a in range(K):
                     ca = rng.multinomial(v23[a], P_tr[a])
                     truth_tr[a] += ca
                     v26 += ca
@@ -80,9 +89,9 @@ def make_world(seed: int = 7) -> dict:
 def _long_rows(rec: dict, eid: str, counts: np.ndarray, status: str, chamber: str = "congreso",
                mesa: str | None = None, censo: int | None = None) -> list[dict]:
     censo = int(rec["N"]) if censo is None else censo
-    abst = int(counts[10])
+    abst = int(counts[-1])
     votantes = censo - abst
-    otros = int(counts[9])
+    otros = int(counts[-2])
     blancos = otros // 4
     nulos = otros // 8
     base = {"election_id": eid, "chamber": chamber, "data_status": status, "vote_scope": "resident",
@@ -91,7 +100,7 @@ def _long_rows(rec: dict, eid: str, counts: np.ndarray, status: str, chamber: st
             "validos": votantes - nulos, "blancos": blancos, "nulos": nulos, "candidate_id": None}
     if mesa:
         base["mesa_code"] = mesa
-    votes = {p: int(counts[i]) for i, p in enumerate(PARTIES)}
+    votes = {p: int(counts[i]) for i, p in enumerate(PARTIES) if not (eid == E23 and p in NEW_2026)}
     votes["OTROS"] = otros - blancos - nulos
     if chamber == "congreso":
         rows = [{**base, "party_raw": p, "party_family": p, "votos": v} for p, v in votes.items()]
@@ -146,8 +155,12 @@ def write_world(world: dict, root, sec_2026: bool = True) -> None:
     pd.DataFrame(mesa_rows).to_parquet(el / "results_mesa.parquet")
     mun.to_parquet(el / "results_municipio.parquet")
     prov.to_parquet(el / "results_provincia.parquet")
+    names = {"PSOE": "PARTIT DELS SOCIALISTES DE CATALUNYA (PSC-PSOE)", "FRENTE_AMPLIO": "ARAMÉS-FRONT AMPLI",
+             "SUMAR": "SUMAR MÉS"}
     pd.DataFrame({"party_raw": PARTIES + ["PACMA"], "party_family": PARTIES + ["OTROS"],
-                  "party_name": PARTIES + ["Otros"], "color_hex": "#123456"}).to_parquet(el / "party_mapping.parquet")
+                  "party_name": [names.get(p, p) for p in PARTIES] + ["Otros"],
+                  "color_hex": ["#B8D856" if p == "FRENTE_AMPLIO" else "#123456" for p in PARTIES] + ["#123456"]}
+                 ).to_parquet(el / "party_mapping.parquet")
 
     demo, renta, geo = [], [], []
     for r in world["recs"]:
@@ -189,7 +202,7 @@ def _mesa_rows(rec: dict, eid: str, counts: np.ndarray, status: str, rng) -> lis
     """Reparte el electorado de la seccion en 2-3 mesas al azar (hipotesis nula) y siembra una anomalia."""
     k = 2 + int(rec["cusec"][-1]) % 2
     props = rng.dirichlet(np.full(k, 20.0))
-    split = np.array([rng.multinomial(int(c), props) for c in counts]).T  # (k, 11)
+    split = np.array([rng.multinomial(int(c), props) for c in counts]).T  # (k, K)
     rows = []
     for j in range(k):
         c = split[j].copy()
@@ -262,8 +275,9 @@ def test_duncan_davis_local_truth_per_unit():
 
 def test_duncan_davis_transfers_contain_truth(world):
     N, _, T23, T26, _ = _arrays(world)
-    truth = world["truth_tr"] / world["truth_tr"].sum(axis=1, keepdims=True)
+    truth = (world["truth_tr"] / world["truth_tr"].sum(axis=1, keepdims=True))[ACTIVE_23]
     rlo, rhi = dd.rate_bounds(dd.aggregate_arrays(N, T23, T26))
+    rlo, rhi = rlo[ACTIVE_23], rhi[ACTIVE_23]
     assert np.all(truth >= rlo - 1e-9) and np.all(truth <= rhi + 1e-9)
 
 
@@ -288,7 +302,8 @@ def test_rxc_recovers_transfer_matrix_and_double_reading(world):
     truth = world["truth_tr"] / world["truth_tr"].sum(axis=1, keepdims=True)
     big = world["truth_tr"].sum(axis=1) > 0.02 * world["truth_tr"].sum()
     assert np.abs(est[big] - truth[big]).max() < 0.05
-    f = rx.result_frame(res, CATEGORIES, CATEGORIES, "origin", "destination")
+    f = rx.result_frame(res, CATEGORIES, CATEGORIES, "origin", "destination", drop_rows=True, drop_cols=True)
+    assert set(f["origin"]) == {CATEGORIES[i] for i in ACTIVE_23} and set(f["destination"]) == set(CATEGORIES)
     assert np.allclose(f.groupby("origin")["p_col_given_row"].sum(), 1)
     assert np.allclose(f.groupby("destination")["p_row_given_col"].sum(), 1)
     assert (f["p_col_given_row_ci_low"] <= f["p_col_given_row_ci_high"] + 1e-12).all()
@@ -370,14 +385,14 @@ def test_profiles_json(site, world):
 
 def test_transfers_json(site, world):
     tr = _load(site[1], "transfers.json")
-    assert len(tr["nodes"]) == 22 and tr["links"]
+    assert len(tr["nodes"]) == 2 * K - 2 and tr["links"]  # FA y SALF solo como destino
     keys = {"origin", "destination", "votes", "votes_ci", "pct_of_origin", "ci", "dd", "pct_of_destination"}
     assert keys <= set(tr["flows"][0])
     truth = world["truth_tr"] / world["truth_tr"].sum(axis=1, keepdims=True) * 100
     for f in tr["flows"]:
         t = truth[CATEGORIES.index(f["origin"]), CATEGORIES.index(f["destination"])]
         assert f["dd"][0] - 1e-6 <= t <= f["dd"][1] + 1e-6
-    assert len(tr["loyalty"]) == 11
+    assert len(tr["loyalty"]) == K - 2
     assert tr["top_changes"]["provincias"] and tr["top_changes"]["municipios"]
 
 
@@ -631,3 +646,49 @@ def test_estimate_and_fit_beta_reject_empty_inputs():
         rx.estimate(np.ones(5), np.c_[np.ones(5), np.zeros(5)], np.full((5, 2), 0.5), np.arange(5))
     with pytest.raises(ValueError):
         rx.fit_beta(np.zeros((0, 0)), np.zeros((0, 3)), np.zeros((0, 3)), np.ones((0, 3)), np.zeros((0, 3)))
+
+
+# ---------------------------------------------------------------------------- partidos nuevos en 2026
+def test_transfers_new_party_2026(site, world):
+    """FRENTE_AMPLIO y SALF: 0 votos en 2023. Solo aparecen como destino y su trasvase se recupera."""
+    tr = _load(site[1], "transfers.json")
+    ids = {n["id"] for n in tr["nodes"]}
+    assert {"2026:FRENTE_AMPLIO", "2026:SALF"} <= ids and not {"2023:FRENTE_AMPLIO", "2023:SALF"} & ids
+    assert "FRENTE_AMPLIO" not in tr["origins"] and "FRENTE_AMPLIO" in tr["destinations"]
+    truth = world["truth_tr"] / world["truth_tr"].sum(axis=1, keepdims=True) * 100
+    flows = {(f["origin"], f["destination"]): f for f in tr["flows"]}
+    for o, d in (("SUMAR", "FRENTE_AMPLIO"), ("PSOE", "FRENTE_AMPLIO"), ("VOX", "SALF")):
+        f, t = flows[(o, d)], truth[CATEGORIES.index(o), CATEGORIES.index(d)]
+        assert f["dd"][0] - 1e-6 <= t <= f["dd"][1] + 1e-6
+        assert abs(f["pct_of_origin"] - t) < 3, (o, d, f["pct_of_origin"], t)
+    assert all(f["pct_of_origin"] is not None and f["pct_of_destination"] is not None for f in tr["flows"])
+    pos = {n["id"]: i for i, n in enumerate(tr["nodes"])}
+    assert any(lk["target"] == pos["2026:FRENTE_AMPLIO"] and lk["source"] == pos["2023:SUMAR"] for lk in tr["links"])
+
+
+def test_new_parties_in_profiles_and_other_outputs(site):
+    pr = _load(site[1], "profiles.json")
+    for gs in ("edad", "renta_decil"):
+        p23 = {r["party"] for r in pr["elections"][E23]["group_sets"][gs]["rows"]}
+        p26 = {r["party"] for r in pr["elections"][E26]["group_sets"][gs]["rows"]}
+        assert not set(NEW_2026) & p23 and set(NEW_2026) <= p26
+        assert all(r["p_group_given_party"] is not None for r in pr["elections"][E26]["group_sets"][gs]["rows"])
+    st = _load(site[1], "profiles_stratified.json")
+    rows = st["elections"][E26]["strata"]["ccaa:01"]["group_sets"]["edad"]["rows"]
+    assert set(NEW_2026) <= {r["party"] for r in rows}
+    ex = _load(site[1], "extremes.json")
+    res = {r["party"]: r for r in ex["variables"][0]["tops"]["5"]["results"]}
+    assert set(NEW_2026) <= set(res) and res["FRENTE_AMPLIO"]["pct_2023"] == 0 and res["FRENTE_AMPLIO"]["pct_2026"] > 0
+    arch = _load(site[1], "archetypes.json")
+    assert set(NEW_2026) <= {r["party"] for r in arch["archetypes"][0]["results"]}
+    targets = {t["target"] for t in _load(site[1], "shap.json")["targets"]}
+    assert {"FRENTE_AMPLIO_2026", "SALF_2026"} <= targets
+    assert not {"FRENTE_AMPLIO_2023", "delta_FRENTE_AMPLIO", "SALF_2023", "delta_SALF"} & targets
+
+
+def test_canonical_party_names(site):
+    info = _load(site[1], "overview.json")["party_info"]
+    assert info["PSOE"]["name"] == "PSOE" and info["SUMAR"]["name"] == "Sumar"
+    assert info["FRENTE_AMPLIO"] == {"name": "Frente Amplio", "color": "#B8D856"}  # color oficial del mapping
+    assert info["SALF"]["name"] == "Se Acabó la Fiesta" and info["ABSTENCION"]["name"] == "Abstención"
+    assert info["COMPROMIS"]["name"] == "Compromís" and info["ADELANTE_ANDALUCIA"]["name"] == "Adelante Andalucía"

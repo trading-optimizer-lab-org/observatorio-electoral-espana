@@ -45,7 +45,7 @@ FEATURES = {
 # deciles y secciones extremas.
 GEO_FEATURES = {"lat": "Latitud", "lon": "Longitud"}
 TARGET_PARTIES = {"PP": "PP", "PSOE": "PSOE", "VOX": "VOX", "SUMAR_PODEMOS": "SUMAR+PODEMOS",
-                  "PARTICIPACION": "Participacion"}
+                  "FRENTE_AMPLIO": "Frente Amplio", "SALF": "Se Acabo la Fiesta", "PARTICIPACION": "Participacion"}
 DECILE_VARS = ["renta_neta_media_persona", "pct_ingresos_pensiones", "pct_65_plus", "pct_18_29",
                "pct_extranjeros", "pct_estudios_superiores", "tasa_paro_registrado", "densidad_hab_km2",
                "delta_renta_5y_pct", "delta_extranjeros_5y_pp", "pct_viviendas_alquiler",
@@ -64,10 +64,12 @@ def _targets(cf: dict) -> pd.DataFrame:
     for e, s in shares.items():
         yr = e[:4]
         for p in TARGET_PARTIES:
-            t[f"{p}_{yr}"] = s[p]
+            if s[p].fillna(0).abs().sum() > 0:  # FRENTE_AMPLIO y SALF no concurren en 2023
+                t[f"{p}_{yr}"] = s[p]
     if E23 in shares and E26 in shares:
         for p in TARGET_PARTIES:
-            t[f"delta_{p}"] = shares[E26][p] - shares[E23][p]
+            if f"{p}_{E23[:4]}" in t and f"{p}_{E26[:4]}" in t:  # sin 2023 el delta repetiria el nivel 2026
+                t[f"delta_{p}"] = shares[E26][p] - shares[E23][p]
     return t
 
 

@@ -1,11 +1,11 @@
 // Pestana 4: mapa provincia -> municipio -> seccion censal con Leaflet (canvas) y recuadro de Canarias.
-import { load, lib, fmt, esc, notice, options, color, pname, CCAA } from "./common.js";
+import { load, lib, fmt, esc, notice, options, pills, color, pname, CCAA, ENTORNO } from "./common.js";
 
 const METRICS = [
-  ["winner", "Ganador"], ["party", "% de un partido"], ["participacion", "Participación"],
-  ["renta_media", "Renta media por persona"], ["delta_renta_5y_pct", "Variación de la renta en 5 años"],
-  ["edad_media", "Edad media"], ["pct_65_plus", "% mayores de 65"], ["extranjeros_pct", "% extranjeros"],
-  ["alquiler_pct", "% viviendas en alquiler"], ["paro_pct", "Paro registrado"],
+  ["winner", "Quién gana"], ["party", "Voto a un partido"], ["participacion", "Participación"],
+  ["renta_media", "Renta por persona"], ["delta_renta_5y_pct", "Subida de la renta en 5 años"],
+  ["edad_media", "Edad media"], ["pct_65_plus", "Mayores de 65 años"], ["extranjeros_pct", "Población extranjera"],
+  ["alquiler_pct", "Viviendas de alquiler"], ["paro_pct", "Paro"],
 ];
 const SOCIO_UNITS = { renta_media: "€", delta_renta_5y_pct: "%", edad_media: "años", pct_65_plus: "%", extranjeros_pct: "%", alquiler_pct: "%", paro_pct: "%" };
 const SEQ = ["#f7fbff", "#c6dbef", "#6baed6", "#2171b5", "#08306b"];
@@ -75,12 +75,12 @@ function legend(scale, valuesPresent) {
   if (ui.metric === "winner") {
     const ws = [...new Set(valuesPresent.filter((x) => x && x !== "="))];
     items = ws.map((w) => [color(w), pname(w)]);
-    if (ui.year === "delta") items = [["#d9d9d9", "Mismo ganador"], ...items.map(([c, n]) => [c, `Cambia a ${n}`])];
+    if (ui.year === "delta") items = [["#d9d9d9", "Gana el mismo"], ...items.map(([c, n]) => [c, `Ahora gana ${n}`])];
   } else {
-    const unit = ["party", "participacion"].includes(ui.metric) ? (ui.year === "delta" ? "pp" : "%") : SOCIO_UNITS[ui.metric] || "";
+    const unit = ["party", "participacion"].includes(ui.metric) ? (ui.year === "delta" ? "puntos" : "%") : SOCIO_UNITS[ui.metric] || "";
     items = scale.legend.map(([c, t]) => [c, `${t} ${unit}`]);
   }
-  el.innerHTML = `<div class="title">${esc(label)}${ui.year === "delta" ? " · 2023→2026" : ` · ${ui.year}`}</div>`
+  el.innerHTML = `<div class="title">${esc(label)}${ui.year === "delta" ? " · cambio de 2023 a 2026" : ` · ${ui.year}`}</div>`
     + items.map(([c, t]) => `<div class="item"><span class="sw" style="background:${c}"></span>${esc(t)}</div>`).join("")
     + `<div class="item"><span class="sw" style="background:#e3e3e3"></span>Sin dato</div>`;
 }
@@ -95,13 +95,13 @@ function tooltip(name, f, extra = "") {
     return `<tr><td><span class="sw" style="background:${color(p)}"></span>${esc(pname(p))}</td><td>${fmt.pct(v)}</td><td>${d != null ? fmt.pp(d) : ""}</td></tr>`;
   }).join("");
   const socio = [
-    f.renta_media != null && `Renta: ${fmt.int(f.renta_media)} €`, f.delta_renta_5y_pct != null && `Δ renta 5a: ${fmt.num(f.delta_renta_5y_pct)} %`,
-    f.edad_media != null && `Edad media: ${fmt.num(f.edad_media)}`, f.pct_65_plus != null && `65+: ${fmt.pct(f.pct_65_plus)}`,
+    f.renta_media != null && `Renta: ${fmt.int(f.renta_media)} €`, f.delta_renta_5y_pct != null && `Renta en 5 años: ${fmt.signed1(f.delta_renta_5y_pct)} %`,
+    f.edad_media != null && `Edad media: ${fmt.num(f.edad_media)} años`, f.pct_65_plus != null && `Mayores de 65: ${fmt.pct(f.pct_65_plus)}`,
     f.extranjeros_pct != null && `Extranjeros: ${fmt.pct(f.extranjeros_pct)}`, f.alquiler_pct != null && `Alquiler: ${fmt.pct(f.alquiler_pct)}`,
-    f.paro_pct != null && `Paro: ${fmt.pct(f.paro_pct)}`, f.tipo_entorno && `Entorno: ${f.tipo_entorno}`,
+    f.paro_pct != null && `Paro: ${fmt.pct(f.paro_pct)}`, f.tipo_entorno && (ENTORNO[f.tipo_entorno] || f.tipo_entorno),
   ].filter(Boolean).join(" · ");
-  return `<strong>${esc(name)}</strong>${extra}<br>Ganador ${y}: <b>${esc(pname(f[`winner_${y}`] || "—"))}</b>`
-    + ` · Participación ${fmt.pct(f[`participacion_${y}`])}${f.participacion_2023 != null && y === "2026" ? ` (23J ${fmt.pct(f.participacion_2023)})` : ""}`
+  return `<strong>${esc(name)}</strong>${extra}<br>Gana en ${y}: <b>${esc(pname(f[`winner_${y}`] || "—"))}</b>`
+    + ` · Participación ${fmt.pct(f[`participacion_${y}`])}${f.participacion_2023 != null && y === "2026" ? ` (en 2023, ${fmt.pct(f.participacion_2023)})` : ""}`
     + `<table>${rows}</table>${socio ? `<div>${esc(socio)}</div>` : ""}`;
 }
 
@@ -157,13 +157,13 @@ async function openSections(prov, feat) {
     return;
   }
   const provName = data.prov?.features?.[prov]?.name || prov;
-  status(`Cargando secciones censales de ${esc(provName)}…`);
+  status(`Cargando los barrios de ${esc(provName)}…`);
   const [geo, sd] = await Promise.all([load(`geo/secciones/${prov}.geojson`), load(`secciones_data/${prov}.json`)]);
   [layers.sec, layers.secInset].forEach((l) => l && l.remove());
   layers.sec = layers.secInset = null;
   secData = null;
   if (!geo || !sd) {
-    status(`${esc(provName)}: ${!geo ? "la cartografía de secciones" : "los resultados por sección"} todavía no están publicados. Se muestra el nivel ${ui.level === "mun" ? "municipal" : "provincial"}.`, "warn");
+    status(`${esc(provName)}: ${!geo ? "el mapa de barrios" : "los resultados barrio a barrio"} todavía no están publicados. Se sigue viendo por ${ui.level === "mun" ? "municipios" : "provincias"}.`, "warn");
     if (feat) map.fitBounds(L.geoJSON(feat).getBounds());
     return;
   }
@@ -176,7 +176,7 @@ async function openSections(prov, feat) {
     onEachFeature: (f, layer) => {
       const d = lookup(f);
       const munName = data.mun?.features?.[f.properties.cumun]?.name;
-      layer.bindTooltip(() => tooltip(`Sección ${f.properties.cusec}`, d, `<br><small>${esc(munName || `Municipio ${f.properties.cumun}`)} · ${esc(provName)}${d?.archetype != null ? ` · arquetipo ${esc(d.archetype)}` : ""}</small>`), { sticky: true, className: "tip" });
+      layer.bindTooltip(() => tooltip(munName || `Municipio ${f.properties.cumun}`, d, `<br><small>Barrio (sección censal ${esc(f.properties.cusec)}) · ${esc(provName)}</small>`), { sticky: true, className: "tip" });
       layer.on("mouseover", () => layer.setStyle({ weight: 1.5, color: "#1f2933" }));
       layer.on("mouseout", () => layer.setStyle({ weight: 0.3, color: "#ffffff" }));
     },
@@ -184,14 +184,14 @@ async function openSections(prov, feat) {
   layers.sec = L.geoJSON(geo, opts).addTo(map);
   if (geo.is_canarias) layers.secInset = L.geoJSON(geo, opts).addTo(inset);
   const missing26 = !sd.elections?.includes("2026_11_29_GEN");
-  status(`${esc(provName)}: ${fmt.int(geo.features.length)} secciones censales.${missing26 ? " El 29N 2026 aún no tiene resultados por sección en esta provincia: con 2026 verás «sin dato»." : ""}`, missing26 ? "warn" : "info");
+  status(`${esc(provName)}: ${fmt.int(geo.features.length)} barrios.${missing26 ? " El 29N 2026 aún no tiene resultados barrio a barrio en esta provincia: con 2026 verás «sin dato»." : ""}`, missing26 ? "warn" : "info");
   draw();
   map.fitBounds(feat ? L.geoJSON(feat).getBounds() : layers.sec.getBounds(), { maxZoom: 13 });
 }
 
 async function ensureMunicipios() {
   if (data.munGeo && data.mun) return true;
-  status("Cargando municipios (un único fichero, puede tardar unos segundos)…");
+  status("Cargando municipios, puede tardar unos segundos…");
   [data.munGeo, data.mun] = await Promise.all([load("geo/municipios.geojson"), load("map_municipios.json")]);
   status("");
   if (!data.munGeo || !data.mun) {
@@ -252,20 +252,21 @@ function bindControls() {
     partyWrap.hidden = ui.metric !== "party";
     const secOnly = ["pct_65_plus", "extranjeros_pct"].includes(ui.metric);
     const munProvOnly = ["paro_pct", "delta_renta_5y_pct"].includes(ui.metric);
-    if (secOnly && !layers.sec) status("Esta métrica solo existe a nivel de sección censal: haz clic en una provincia para verla.", "info");
-    else if (munProvOnly && layers.sec) status("Esta métrica solo existe para provincias y municipios; las secciones aparecen como «sin dato».", "info");
+    if (secOnly && !layers.sec) status("Este dato solo existe barrio a barrio: pulsa una provincia para verlo.", "info");
+    else if (munProvOnly && layers.sec) status("Este dato solo existe por provincias y municipios; los barrios aparecen como «sin dato».", "info");
     draw();
   };
   partySel.onchange = () => { ui.party = partySel.value; draw(); };
-  document.getElementById("map-election").onchange = (e) => { ui.year = e.target.value; draw(); };
-  document.getElementById("map-level").onchange = async (e) => {
-    ui.level = e.target.value;
+  pills("map-election", [["2023", "2023"], ["2026", "2026"], ["delta", "Cambio"]], ui.year, (v) => { ui.year = v; draw(); }, "Elección");
+  const levelPills = () => pills("map-level", [["prov", "Provincias"], ["mun", "Municipios"]], ui.level, async (v) => {
+    ui.level = v;
     if (ui.level === "mun" && !(await ensureMunicipios())) {
       ui.level = "prov";
-      e.target.value = "prov";
+      levelPills();
     }
     draw();
-  };
+  }, "Detalle");
+  levelPills();
   const input = document.getElementById("map-search");
   input.addEventListener("change", () => search(input.value));
   input.addEventListener("keydown", (ev) => { if (ev.key === "Enter") search(input.value); });
@@ -277,7 +278,7 @@ export async function init() {
   const [Lf, provGeo, prov] = await Promise.all([lib("leaflet"), load("geo/provincias.geojson"), load("map_provincias.json")]);
   L = Lf;
   if (!provGeo || !prov) {
-    status("La cartografía o los resultados provinciales aún no están publicados.", "empty");
+    status("El mapa todavía no está publicado.", "empty");
     return;
   }
   data.provGeo = provGeo;
@@ -285,7 +286,7 @@ export async function init() {
   parties = prov.parties || [];
   const st = prov.data_status || {};
   if (!prov.features || !Object.keys(prov.features).length) status("Sin resultados provinciales todavía.", "empty");
-  else status(st["2026_11_29_GEN"] === "provisional" ? "29N 2026: resultados provisionales." : "");
+  else status(st["2026_11_29_GEN"] === "provisional" ? "El 29N 2026 es todavía escrutinio provisional." : "");
 
   map = L.map("map", { zoomSnap: 0.25, preferCanvas: true, attributionControl: true, minZoom: 4 });
   // CARTO exige clave desde 2026; el lienzo gris claro de Esri funciona sin clave.

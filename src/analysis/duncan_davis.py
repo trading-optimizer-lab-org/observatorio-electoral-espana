@@ -194,6 +194,11 @@ def _scopes(ccaa: pd.Series, with_ccaa: bool) -> dict[str, np.ndarray]:
     return scopes
 
 
+def active_categories(N: pd.Series, T: pd.DataFrame) -> list[str]:
+    """Categorias con algun voto (FRENTE_AMPLIO y SALF no existen en 2023)."""
+    return list(T.columns[(T.mul(N, axis=0).sum() > 0).to_numpy()])
+
+
 def run(ctx: Context) -> pd.DataFrame:
     frames = []
     for eid in ctx.available_elections():
@@ -205,11 +210,13 @@ def run(ctx: Context) -> pd.DataFrame:
             idx = X.index
             f = bounds_frame(pi["N"][idx].to_numpy(), X.to_numpy(), pi["T"].loc[idx].to_numpy(),
                              list(X.columns), CATEGORIES, _scopes(pi["wide"].loc[idx, "ccaa_code"], True))
+            f = f[f["column"].isin(active_categories(pi["N"][idx], pi["T"].loc[idx]))]
             frames.append(f.assign(group_set=name, group_type="compositional", x_source=source))
         for name, (X, source, _thr) in pi["contextual"].items():
             idx = X.index
             f = bounds_frame(pi["N"][idx].to_numpy(), X.to_numpy(), pi["T"].loc[idx].to_numpy(),
                              list(X.columns), CATEGORIES, _scopes(pi["wide"].loc[idx, "ccaa_code"], False))
+            f = f[f["column"].isin(active_categories(pi["N"][idx], pi["T"].loc[idx]))]
             frames.append(f.assign(group_set=name, group_type="contextual_decile", x_source=source))
         for f in frames:
             if "analysis" not in f.columns:
@@ -221,6 +228,7 @@ def run(ctx: Context) -> pd.DataFrame:
     if ti is not None:
         f = bounds_frame(ti["N"].to_numpy(), ti["X"].to_numpy(), ti["T"].to_numpy(), CATEGORIES, CATEGORIES,
                          _scopes(ti["ccaa_code"], True))
+        f = f[f["group"].isin(active_categories(ti["N"], ti["X"])) & f["column"].isin(active_categories(ti["N"], ti["T"]))]
         frames.append(f.assign(group_set="origen_2023", group_type="origin_2023", x_source="voto 2023 / censo 2023",
                                analysis="transfer", election_id=TRANSFER_ID, unit=ti["unit"],
                                data_status=ti["data_status"]))

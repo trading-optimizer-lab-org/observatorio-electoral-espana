@@ -1,8 +1,10 @@
 // Pestana 6: simulador en vivo del Congreso (52 circunscripciones) y del Senado sobre el escrutinio real.
-import { ELECTIONS, LABEL, load, plot, fmt, esc, notice, options, table, color as famColor, pname as famName, statusBadge } from "./common.js";
+import {
+  ELECTIONS, LABEL, load, plot, fmt, esc, notice, table, tableToggle, howTo, pills, hemicycle as drawHemicycle, ideologyRank, statusBadge,
+  color as famColor, pname as famName,
+} from "./common.js";
 
 const DIVISORS = { dhondt: (k) => k, sainte_lague: (k) => 2 * k - 1 };
-const IDEOLOGY = ["PODEMOS", "SUMAR", "SUMAR_PODEMOS", "EH_BILDU", "BNG", "ERC", "PSOE", "PNV", "JUNTS", "CC", "UPN", "PP", "SALF", "VOX"];
 const MAJ = [[176, "mayoría absoluta"], [210, "tres quintos"], [234, "dos tercios"]];
 
 let B = null; // simulator_base.json
@@ -15,10 +17,7 @@ let keyInfo = {};
 const keyOf = (p) => (p.party_family && p.party_family !== "OTROS" ? p.party_family : p.party_raw);
 const color = (k) => (keyInfo[k]?.family ? famColor(k) : B.parties?.[k]?.color_hex || "#9e9e9e");
 const name = (k) => (keyInfo[k]?.family ? famName(k) : B.parties?.[k]?.party_name || k);
-const order = (k) => {
-  const i = IDEOLOGY.indexOf(k);
-  return i < 0 ? IDEOLOGY.indexOf("CC") + 0.5 : i;
-};
+const order = ideologyRank;
 
 // Reparto por cocientes con barrera sobre votos validos (candidaturas + blancos), igual que dhondt.allocate.
 export function allocate(votes, seats, blank, threshold, method) {
@@ -115,36 +114,6 @@ function simulateSenate() {
 }
 
 // ---------------------------------------------------------------- render
-function hemicycle(seats) {
-  const keys = Object.keys(seats).filter((k) => seats[k] > 0).sort((a, b) => order(a) - order(b));
-  const total = keys.reduce((a, k) => a + seats[k], 0);
-  const rows = Math.max(4, Math.round(Math.sqrt(total / 2.6)));
-  const radii = Array.from({ length: rows }, (_, i) => 1 + (i * 1.2) / rows);
-  const sumR = radii.reduce((a, b) => a + b, 0);
-  let per = radii.map((r) => Math.floor((total * r) / sumR));
-  let rest = total - per.reduce((a, b) => a + b, 0);
-  for (let i = rows - 1; rest > 0; i = (i - 1 + rows) % rows, rest--) per[i] += 1;
-  const pts = [];
-  radii.forEach((r, i) => {
-    for (let j = 0; j < per[i]; j++) {
-      const t = Math.PI * (1 - (per[i] === 1 ? 0.5 : j / (per[i] - 1)));
-      pts.push([t, r * Math.cos(t), r * Math.sin(t)]);
-    }
-  });
-  pts.sort((a, b) => b[0] - a[0]);
-  const owner = keys.flatMap((k) => Array(seats[k]).fill(k));
-  const traces = keys.map((k) => {
-    const idx = owner.map((o, i) => (o === k ? i : -1)).filter((i) => i >= 0);
-    return { type: "scatter", mode: "markers", name: `${name(k)} ${seats[k]}`, x: idx.map((i) => pts[i][1]), y: idx.map((i) => pts[i][2]),
-      marker: { color: color(k), size: total > 300 ? 9 : 11, line: { color: "#fff", width: 0.5 } }, hovertemplate: `${esc(name(k))}: ${seats[k]} escaños<extra></extra>` };
-  });
-  return plot("sim-hemi", traces, {
-    xaxis: { visible: false, range: [-2.35, 2.35] }, yaxis: { visible: false, range: [-0.15, 2.35], scaleanchor: "x" },
-    margin: { l: 0, r: 0, t: 0, b: 0 }, legend: { orientation: "h", y: -0.02 }, showlegend: true,
-    annotations: [{ x: 0, y: 0.15, text: `<b>${total}</b><br>escaños`, showarrow: false, font: { size: 16 } }],
-  }, { displayModeBar: false });
-}
-
 function renderPact(seats) {
   const keys = Object.keys(seats).filter((k) => seats[k] > 0).sort((a, b) => order(a) - order(b));
   [...ui.pact].forEach((k) => { if (!seats[k]) ui.pact.delete(k); });
@@ -152,45 +121,73 @@ function renderPact(seats) {
   const hit = MAJ.filter(([q]) => sum >= q).pop();
   const pctW = (n) => `${(100 * n) / 350}%`;
   document.getElementById("sim-pact").innerHTML = `
-    <div class="pact">${keys.map((k) => `<label><input type="checkbox" value="${esc(k)}"${ui.pact.has(k) ? " checked" : ""}><span class="sw" style="background:${color(k)}"></span>${esc(name(k))} ${seats[k]}</label>`).join("")}</div>
+    <div class="pact">${keys.map((k) => `<label><input type="checkbox" value="${esc(k)}"${ui.pact.has(k) ? " checked" : ""}><span class="sw" style="background:${color(k)};margin:0"></span>${esc(name(k))} <strong>${seats[k]}</strong></label>`).join("")}</div>
     <div class="pact-bar"><div class="fill" style="width:${pctW(sum)}">${[...ui.pact].sort((a, b) => order(a) - order(b)).map((k) => `<div style="width:${sum ? (100 * seats[k]) / sum : 0}%;background:${color(k)}"></div>`).join("")}</div>
       ${MAJ.map(([q]) => `<div class="mark" style="left:${pctW(q)}"></div>`).join("")}</div>
-    <div class="pact-legend"><span>0</span>${MAJ.map(([q, l]) => `<span>${q} ${l}</span>`).join("")}<span>350</span></div>
-    <p class="verdict">${sum} escaños${hit ? `: ${hit[1]} ✔` : sum ? `: faltan ${176 - sum} para la mayoría absoluta` : ""}</p>`;
+    <div class="pact-legend">${MAJ.map(([q]) => `<span style="left:${pctW(q)}">${q}</span>`).join("")}</div>
+    <p class="verdict${hit ? " ok" : ""}">${!sum ? "Marca partidos para sumar sus escaños" : hit ? `${sum} escaños: ${hit[1]} ✔` : `${sum} escaños: faltan ${176 - sum} para la mayoría absoluta`}</p>
+    <p class="footnote">Con 176 escaños se puede investir presidente en la primera votación. Tres quintos (210) y dos tercios (234) hacen falta para reformar la Constitución o elegir algunos cargos.</p>`;
   document.querySelectorAll("#sim-pact input").forEach((cb) => {
     cb.onchange = () => { if (cb.checked) ui.pact.add(cb.value); else ui.pact.delete(cb.value); renderPact(seats); };
   });
 }
 
+const SYSTEMS = [["Ley actual: D'Hondt por provincias, mínimo 3 %", "dhondt", "provincial", 3], ["Sainte-Laguë por provincias, mínimo 3 %", "sainte_lague", "provincial", 3],
+  ["D'Hondt por provincias, sin mínimo", "dhondt", "provincial", 0], ["D'Hondt por provincias, mínimo 5 %", "dhondt", "provincial", 5],
+  ["Una sola lista para toda España, sin mínimo", "dhondt", "single", 0], ["Una sola lista para toda España, mínimo 3 %", "dhondt", "single", 3],
+  ["Una sola lista para toda España, mínimo 5 %", "dhondt", "single", 5]];
+
+function renderSystems(keys) {
+  const sims = SYSTEMS.map(([l, m, s, t]) => [l, simulate(m, s, t)]);
+  const top = keys.filter((k) => sims.some(([, x]) => x.seats[k])).sort((a, b) => order(a) - order(b));
+  const node = document.getElementById("chart-systems");
+  node.style.height = `${SYSTEMS.length * 52 + 70}px`;
+  plot(node, top.map((k) => ({
+    type: "bar", orientation: "h", name: name(k), y: sims.map(([l]) => l), x: sims.map(([, x]) => x.seats[k] || 0),
+    marker: { color: color(k), line: { color: "#fff", width: 1 } },
+    text: sims.map(([, x]) => ((x.seats[k] || 0) >= 9 ? String(x.seats[k]) : "")), textposition: "inside", insidetextanchor: "middle",
+    hovertemplate: `${esc(name(k))}: %{x} escaños<extra></extra>`,
+  })), { barmode: "stack", showlegend: false, xaxis: { range: [0, 350], tickvals: [0, 176, 350], ticktext: ["0", "176", "350"] },
+    yaxis: { autorange: "reversed", automargin: true }, margin: { l: 10, r: 10, t: 10, b: 30 },
+    shapes: [{ type: "line", x0: 176, x1: 176, y0: -0.5, y1: SYSTEMS.length - 0.5, line: { color: "#18212b", width: 1.5, dash: "dot" } }] });
+  document.getElementById("sim-systems").innerHTML = tableToggle(table(["Reglas", ...top.map((k) => esc(name(k))), "Desajuste"],
+    sims.map(([l, x]) => [l, ...top.map((k) => x.seats[k] || 0), fmt.num(x.gallagher)])));
+}
+
 function render() {
   const r = simulate(ui.method, ui.scope, ui.threshold);
-  hemicycle(r.seats);
+  drawHemicycle("sim-hemi", r.seats, { name, col: color });
   renderPact(r.seats);
   const ref = E.national.seats_official || {};
   const hasRef = Object.values(ref).some((v) => v > 0);
   const keys = [...new Set([...Object.keys(r.seats).filter((k) => r.seats[k]), ...Object.keys(ref)])].sort((a, b) => (r.seats[b] || 0) - (r.seats[a] || 0));
   const tv = Object.values(r.votes).reduce((a, b) => a + b, 0);
-  document.getElementById("sim-summary").innerHTML = `<p class="meta-line">Índice de Gallagher: <strong>${fmt.num(r.gallagher, 2)}</strong> · votos sin representación: <strong>${fmt.int(r.wasted)}</strong> (${fmt.pct(r.wastedPct)})</p>`
-    + table(["Partido", "% votos a candidaturas", "Escaños simulados", `Escaños oficiales ${LABEL[ui.eid]}`, "Diferencia"],
+  const diff = (k) => (r.seats[k] || 0) - (ref[k] || 0);
+  document.getElementById("sim-summary").innerHTML = `
+    <div class="big-stats">
+      <div><strong>${fmt.num(r.gallagher)}</strong>Desajuste entre votos y escaños<br><span class="footnote">0 sería un reparto exactamente proporcional</span></div>
+      <div><strong>${fmt.int(r.wasted)}</strong>Votos que no logran escaño<br><span class="footnote">${fmt.pct(r.wastedPct)} de los votos a partidos</span></div>
+    </div>`
+    + tableToggle(table(["Partido", "% de votos", "Escaños simulados", `Escaños oficiales ${LABEL[ui.eid]}`, "Diferencia"],
       keys.map((k) => [`<span class="sw" style="background:${color(k)}"></span>${esc(name(k))}`, fmt.pct(tv ? (100 * (r.votes[k] || 0)) / tv : null, 2),
-        `<strong>${r.seats[k] || 0}</strong>`, hasRef ? ref[k] ?? 0 : "—", !hasRef ? "—" : (r.seats[k] || 0) - (ref[k] || 0) ? `<span class="${(r.seats[k] || 0) > (ref[k] || 0) ? "up" : "down"}">${fmt.signed((r.seats[k] || 0) - (ref[k] || 0))}</span>` : "="]));
+        `<strong>${r.seats[k] || 0}</strong>`, hasRef ? ref[k] ?? 0 : "—",
+        !hasRef ? "—" : diff(k) ? `<span class="${diff(k) > 0 ? "up" : "down"}">${fmt.signed(diff(k))}</span>` : "="])),
+    "Ver escaños y votos de cada partido");
   document.getElementById("sim-marginal").innerHTML = ui.scope === "single"
-    ? notice("Con circunscripción única no hay escaños provinciales marginales.", "empty")
-    : table(["Circunscripción", "Esc.", "Último", "Siguiente", "Le faltan"],
-      r.marginal.map((m) => [esc(m.prov), m.seats, `<span class="sw" style="background:${color(m.last)}"></span>${esc(name(m.last))}`,
-        `<span class="sw" style="background:${color(m.next)}"></span>${esc(name(m.next))}`, `<strong>${fmt.int(m.need)}</strong>`]));
-  const systems = [["D'Hondt provincial 3 % (ley actual)", "dhondt", "provincial", 3], ["Sainte-Laguë provincial 3 %", "sainte_lague", "provincial", 3],
-    ["D'Hondt provincial 0 %", "dhondt", "provincial", 0], ["D'Hondt provincial 5 %", "dhondt", "provincial", 5],
-    ["Circunscripción única 0 %", "dhondt", "single", 0], ["Circunscripción única 3 %", "dhondt", "single", 3], ["Circunscripción única 5 %", "dhondt", "single", 5]];
-  const sims = systems.map(([l, m, s, t]) => [l, simulate(m, s, t)]);
-  const top = keys.filter((k) => sims.some(([, x]) => x.seats[k])).slice(0, 12);
-  document.getElementById("sim-systems").innerHTML = table(["Sistema", ...top.map((k) => esc(name(k))), "Gallagher"],
-    sims.map(([l, x]) => [l, ...top.map((k) => x.seats[k] || 0), fmt.num(x.gallagher, 2)]));
+    ? notice("Con una sola lista para toda España no hay escaños provinciales en el aire.", "empty")
+    : `<p class="subtitle">Provincias donde el último escaño se decidió por menos votos.</p>`
+      + table(["Provincia", "Se lo lleva", "Lo pierde", "Votos de diferencia"],
+        r.marginal.slice(0, 10).map((m) => [esc(m.prov), `<span class="sw" style="background:${color(m.last)}"></span>${esc(name(m.last))}`,
+          `<span class="sw" style="background:${color(m.next)}"></span>${esc(name(m.next))}`, `<strong>${fmt.int(m.need)}</strong>`]))
+      + (r.marginal.length > 10 ? tableToggle(table(["Provincia", "Escaños", "Se lo lleva", "Lo pierde", "Votos de diferencia"],
+        r.marginal.map((m) => [esc(m.prov), m.seats, esc(name(m.last)), esc(name(m.next)), fmt.int(m.need)])), "Ver todas las provincias") : "");
+  renderSystems(keys);
   const sen = simulateSenate();
   document.getElementById("sim-senado").innerHTML = !sen ? notice("Sin datos del Senado para esta elección.", "empty")
-    : `<p class="meta-line">${sen.total} escaños de elección directa. ${sen.unchanged ? "Reparto oficial calculado sobre el escrutinio real." : "Con cambios de voto se aproxima por partido: cada partido presenta tantos candidatos como votos tiene el elector y todos reciben sus votos (art. 166 LOREG)."}</p>`
+    : `<p class="subtitle">${sen.total} senadores elegidos en las urnas. ${sen.unchanged ? "Es el reparto oficial." : "Con tus cambios, calculado partido a partido."}</p>`
       + table(["Partido", "Senadores"], Object.entries(sen.seats).filter(([, s]) => s).sort((a, b) => b[1] - a[1])
-        .map(([k, s]) => [`<span class="sw" style="background:${color(k)}"></span>${esc(name(k))}`, `<strong>${s}</strong>`]));
+        .map(([k, s]) => [`<span class="sw" style="background:${color(k)}"></span>${esc(name(k))}`, `<strong>${s}</strong>`]))
+      + (sen.unchanged ? "" : howTo("<p>Cada partido presenta tantos candidatos como votos tiene el elector en su provincia (normalmente tres de cuatro) y todos reciben los votos del partido (art. 166 de la ley electoral). Así se aproxima el reparto sin conocer los votos de cada candidato.</p>"));
 }
 
 let raf = 0;
@@ -235,52 +232,58 @@ function loadElection() {
     <div class="slider-row" data-key="${esc(k)}"><span class="name" title="${esc(name(k))}"><span class="sw" style="background:${color(k)}"></span>${esc(name(k))}</span>
       <input type="range" min="0" max="60" step="0.1" value="${base[k].toFixed(1)}" aria-label="% de ${esc(name(k))}">
       <input type="number" min="0" max="100" step="0.1" value="${base[k].toFixed(1)}" aria-label="% de ${esc(name(k))}"></div>`).join("")
-    + `<p class="footnote">% sobre votos válidos (incluye ${fmt.pct((100 * blank) / valid, 2)} de voto en blanco, fijo). Al mover un partido, el resto se reajusta en proporción. El cambio se aplica igual en las 52 circunscripciones (swing proporcional).</p>`;
+    + `<p class="footnote">Al subir un partido, los demás bajan en proporción. El cambio se aplica igual en todas las provincias. El voto en blanco (${fmt.pct((100 * blank) / valid)}) no se mueve.</p>`;
   document.querySelectorAll("#sim-sliders .slider-row").forEach((row) => {
     row.querySelectorAll("input").forEach((inp) => { inp.oninput = () => setShare(row.dataset.key, parseFloat(inp.value) || 0); });
   });
   const v = E.validation || {};
-  document.getElementById("sim-validation").innerHTML = `${LABEL[ui.eid]} ${(E.data_status || []).map(statusBadge).join(" ")} · `
-    + (v.official_available ? (v.matches_official ? "✔ el motor reproduce exactamente los escaños oficiales" : `⚠ ${v.mismatches?.length || 0} diferencias con los escaños oficiales`) : "sin escaños oficiales para validar")
-    + ` · Madrid ${B.seats_by_election?.[ui.eid]?.["28"] ?? "—"} escaños, Cádiz ${B.seats_by_election?.[ui.eid]?.["11"] ?? "—"}`;
+  const status = [].concat(E.data_status || []);
+  document.getElementById("sim-validation").innerHTML = (status.includes("provisional") ? notice("Se parte del escrutinio provisional del 29N 2026.", "info") : "")
+    + howTo(`<p>${LABEL[ui.eid]} ${status.map(statusBadge).join(" ")}. `
+      + (v.official_available ? (v.matches_official ? "Con el resultado real, el simulador reproduce exactamente los escaños oficiales." : `Hay ${v.mismatches?.length || 0} diferencias con los escaños oficiales.`) : "No hay escaños oficiales con los que comparar.")
+      + ` Escaños por provincia según la población de cada elección (Madrid ${B.seats_by_election?.[ui.eid]?.["28"] ?? "—"}, Cádiz ${B.seats_by_election?.[ui.eid]?.["11"] ?? "—"}).</p>`
+      + "<p>El desajuste entre votos y escaños es el índice de Gallagher: compara el % de votos y el % de escaños de cada partido. Los votos que no logran escaño son los de partidos que se quedan sin representante en su provincia.</p>");
   render();
 }
 
 export async function init() {
   const root = document.getElementById("sim-root");
-  root.innerHTML = `<p class="loading">Cargando base del simulador…</p>`;
+  root.innerHTML = `<p class="loading">Cargando el simulador…</p>`;
   B = await load("simulator_base.json");
   const els = ELECTIONS.filter((e) => B?.elections?.[e]?.circunscripciones?.length);
   if (!els.length) {
-    root.innerHTML = notice(`El simulador necesita <code>simulator_base.json</code> con resultados por circunscripción.${B?.warnings?.length ? ` Avisos: ${B.warnings.map(esc).join(" · ")}` : ""}`, "empty");
+    root.innerHTML = notice("El simulador estará disponible cuando se publiquen los resultados por provincia.", "empty");
     return;
   }
   ui.eid = els[els.length - 1];
   root.innerHTML = `
-    <div class="controls">
-      <label>Base <select id="sim-eid">${options(els.map((e) => [e, `Resultados ${LABEL[e]}`]), ui.eid)}</select></label>
-      <label>Fórmula <select id="sim-method">${options([["dhondt", "D'Hondt"], ["sainte_lague", "Sainte-Laguë"]], ui.method)}</select></label>
-      <label>Circunscripción <select id="sim-scope">${options([["provincial", "Provincial (52)"], ["single", "Única nacional (350)"]], ui.scope)}</select></label>
-      <label>Barrera <select id="sim-thr">${options([["0", "0 %"], ["3", "3 % (ley actual)"], ["5", "5 %"]], String(ui.threshold))}</select></label>
-      <button class="btn-ghost" id="sim-reset">Volver al resultado real</button>
+    <div class="toolbar">
+      <div class="field"><span class="field-label">Partir de</span><div id="sim-eid"></div></div>
+      <div class="field"><span class="field-label">Reparto</span><div id="sim-method"></div></div>
     </div>
-    <p class="meta-line" id="sim-validation"></p>
+    <div class="toolbar">
+      <div class="field"><span class="field-label">Circunscripciones</span><div id="sim-scope"></div></div>
+      <div class="field"><span class="field-label">Mínimo para entrar</span><div id="sim-thr"></div></div>
+      <div class="field"><span class="field-label">&nbsp;</span><button class="btn-ghost" id="sim-reset">Volver al resultado real</button></div>
+    </div>
+    <div id="sim-validation"></div>
     <div class="sim-grid">
-      <article class="card"><h3>Voto nacional</h3><div id="sim-sliders"></div></article>
+      <article class="card"><h3>Mueve el voto</h3><p class="subtitle">% de votos de cada partido en toda España.</p><div id="sim-sliders"></div></article>
       <div>
-        <article class="card"><h3>Congreso simulado</h3><div id="sim-hemi" class="chart"></div><div id="sim-summary"></div></article>
-        <article class="card"><h3>Pactómetro</h3><p class="hint">Marca partidos para sumar sus escaños simulados.</p><div id="sim-pact"></div></article>
+        <article class="card"><h3>Así quedaría el Congreso</h3><div id="sim-hemi" class="chart chart-hemi"></div><div id="sim-summary"></div></article>
+        <article class="card"><h3>¿Les da para gobernar?</h3><p class="subtitle">Marca partidos para sumar sus escaños.</p><div id="sim-pact"></div></article>
       </div>
     </div>
+    <article class="card"><h3>El mismo voto con otras reglas</h3><p class="subtitle">Cuántos escaños tendría cada partido con otros sistemas. La línea de puntos marca la mayoría absoluta.</p>
+      <div id="chart-systems" class="chart"></div><div id="sim-systems"></div></article>
     <div class="grid-2">
-      <article class="card"><h3>Escaños marginales: a cuántos votos está el último escaño</h3><div id="sim-marginal"></div></article>
+      <article class="card"><h3>Escaños en el aire</h3><div id="sim-marginal"></div></article>
       <article class="card"><h3>Senado</h3><div id="sim-senado"></div></article>
-    </div>
-    <article class="card"><h3>El mismo voto con otros sistemas electorales</h3><div id="sim-systems"></div></article>`;
-  document.getElementById("sim-eid").onchange = (e) => { ui.eid = e.target.value; loadElection(); };
-  document.getElementById("sim-method").onchange = (e) => { ui.method = e.target.value; schedule(); };
-  document.getElementById("sim-scope").onchange = (e) => { ui.scope = e.target.value; schedule(); };
-  document.getElementById("sim-thr").onchange = (e) => { ui.threshold = Number(e.target.value); schedule(); };
+    </div>`;
+  pills("sim-eid", els.map((e) => [e, `Resultado ${LABEL[e]}`]), ui.eid, (v) => { ui.eid = v; loadElection(); }, "Partir de");
+  pills("sim-method", [["dhondt", "D'Hondt (el actual)"], ["sainte_lague", "Sainte-Laguë (más proporcional)"]], ui.method, (v) => { ui.method = v; schedule(); }, "Reparto");
+  pills("sim-scope", [["provincial", "Por provincias (el actual)"], ["single", "Una sola para toda España"]], ui.scope, (v) => { ui.scope = v; schedule(); }, "Circunscripciones");
+  pills("sim-thr", [["0", "Sin mínimo"], ["3", "3 % (el actual)"], ["5", "5 %"]], String(ui.threshold), (v) => { ui.threshold = Number(v); schedule(); }, "Mínimo para entrar");
   document.getElementById("sim-reset").onclick = loadElection;
   loadElection();
 }

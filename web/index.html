@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Observatorio Electoral de España · 23J 2023 vs 29N 2026</title>
+  <title>Observatorio Electoral de España · Elecciones 2023 y 2026</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Crect width=%2716%27 height=%2716%27 rx=%273%27 fill=%27%231d3557%27/%3E%3C/svg%3E">
-  <meta name="description" content="Resultados, perfiles de voto, transferencias, mapa por sección censal y simulador del Congreso con datos 100 % reales, sin encuestas.">
+  <meta name="description" content="Quién ganó, quién vota a quién, de dónde vienen los votos y un mapa barrio a barrio de las elecciones generales de 2023 y 2026. Solo datos oficiales, sin encuestas.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&display=swap">
   <link rel="stylesheet" href="styles.css">
   <link rel="preload" href="site_data/overview.json" as="fetch" crossorigin>
   <link rel="preload" href="site_data/manifest.json" as="fetch" crossorigin>
@@ -16,128 +16,162 @@
 <body>
   <header class="masthead">
     <div class="wrap masthead-inner">
-      <div>
+      <div class="brand">
         <p class="kicker">Observatorio Electoral de España</p>
-        <h1>Elecciones generales: <span class="nowrap">23J 2023</span> frente a <span class="nowrap">29N 2026</span></h1>
-        <p class="lede">Escrutinio oficial y datos administrativos del INE, SEPE y MIVAU. Cero encuestas, cero CIS: cada cifra indica si es un dato observado, una cota matemática exacta o una inferencia ecológica.</p>
+        <h1>Elecciones generales <span class="nowrap">2023 y 2026</span></h1>
       </div>
-      <div class="status-box" id="status-box" aria-live="polite">Cargando estado de los datos…</div>
+      <div class="status-pills" id="status-box" aria-live="polite"></div>
     </div>
     <nav class="tabs wrap" role="tablist" aria-label="Secciones del observatorio">
       <button role="tab" data-tab="resumen" aria-selected="true">Resumen</button>
-      <button role="tab" data-tab="perfiles" aria-selected="false">Perfiles de voto</button>
-      <button role="tab" data-tab="transferencias" aria-selected="false">Transferencias</button>
-      <button role="tab" data-tab="mapa" aria-selected="false">Mapa</button>
-      <button role="tab" data-tab="socio" aria-selected="false">Socioeconomía y mesas</button>
-      <button role="tab" data-tab="simulador" aria-selected="false">Simulador</button>
-      <button role="tab" data-tab="datos" aria-selected="false">Datos y método</button>
+      <button role="tab" data-tab="perfiles" aria-selected="false">Quién vota a quién</button>
+      <button role="tab" data-tab="transferencias" aria-selected="false">De dónde vienen los votos</button>
+      <button role="tab" data-tab="mapa" aria-selected="false">Mapa calle a calle</button>
+      <button role="tab" data-tab="socio" aria-selected="false">Qué influye en el voto</button>
+      <button role="tab" data-tab="simulador" aria-selected="false">Simulador de escaños</button>
+      <button role="tab" data-tab="datos" aria-selected="false">Datos y fuentes</button>
     </nav>
   </header>
 
   <main class="wrap">
     <!-- 1. Resumen -->
     <section class="panel" id="tab-resumen" role="tabpanel">
-      <div class="section-head">
-        <h2>Resumen nacional</h2>
-        <div id="resumen-epi"></div>
+      <div id="resumen-alert"></div>
+      <div class="hero">
+        <article class="card hero-hemi">
+          <div class="card-head"><h2 id="hemi-title">Así queda el Congreso</h2><span id="resumen-epi"></span></div>
+          <div id="hemi" class="chart chart-hemi"></div>
+          <p id="hemi-note" class="footnote center"></p>
+        </article>
+        <div id="party-cards" class="party-cards"></div>
       </div>
+      <div id="headlines" class="headlines"></div>
+      <article class="card">
+        <div class="card-head"><h3>Porcentaje de voto de cada partido</h3><span class="legend-chips"><span class="chip-soft">2023</span><span class="chip-solid">2026</span></span></div>
+        <div id="chart-votos" class="chart chart-tall"></div>
+        <div id="tabla-comparativa"></div>
+      </article>
       <div id="kpis" class="kpis"></div>
-      <div class="grid-2">
-        <article class="card"><h3>Porcentaje de voto válido</h3><div id="chart-votos" class="chart"></div></article>
-        <article class="card"><h3>Escaños en el Congreso</h3><div id="chart-escanos" class="chart"></div></article>
-      </div>
-      <article class="card"><h3>Comparativa completa por partido</h3><div id="tabla-comparativa"></div></article>
     </section>
 
-    <!-- 2. Perfiles -->
+    <!-- 2. Quien vota a quien -->
     <section class="panel" id="tab-perfiles" role="tabpanel" hidden>
       <div class="section-head">
-        <h2>Perfiles estimados con datos reales</h2>
-        <div>
-          <span class="epi epi-dd">🔵 Cota matemática exacta (Duncan–Davis)</span>
-          <span class="epi epi-rxc">🟣 Inferencia ecológica RxC (datos reales, sin encuestas)</span>
-        </div>
+        <h2>Quién vota a quién</h2>
+        <span id="pf-epi"><span class="epi epi-est">🟣 Estimación sobre datos reales</span></span>
       </div>
-      <div class="controls">
-        <label>Elección <select id="pf-election"></select></label>
-        <label>Ámbito <select id="pf-scope"></select></label>
-        <label>Dimensión <select id="pf-set"></select></label>
-        <label>Grupo <select id="pf-group"></select></label>
-        <div class="segmented" role="radiogroup" aria-label="Lectura">
-          <button data-mode="pg" aria-pressed="true">P(partido | grupo)</button>
-          <button data-mode="gp" aria-pressed="false">P(grupo | partido)</button>
-        </div>
+      <p class="intro">Cómo vota cada grupo de población, estimado a partir de los resultados reales de cada barrio y de los datos oficiales de quién vive en él. Sin encuestas.</p>
+      <div class="toolbar">
+        <div class="field wide"><span class="field-label">Pregunta</span><div id="pf-mode"></div></div>
+        <div class="field"><span class="field-label">Elección</span><div id="pf-election"></div></div>
+        <div class="field"><span class="field-label">Zona</span><select id="pf-scope"></select></div>
       </div>
-      <p class="hint" id="pf-hint"></p>
+      <div class="toolbar">
+        <div class="field wide"><span class="field-label">Según</span><div id="pf-dim"></div></div>
+      </div>
+      <div class="toolbar" id="pf-set-wrap">
+        <div class="field wide"><span class="field-label">Medido por</span><div id="pf-set"></div></div>
+      </div>
+      <div class="toolbar">
+        <div class="field wide"><span class="field-label" id="pf-pick-label">Grupo</span><div id="pf-group"></div></div>
+      </div>
       <div id="pf-status"></div>
-      <article class="card"><h3 id="pf-title">Estimación por partido</h3><div id="chart-perfil" class="chart chart-tall"></div>
-        <p class="footnote">Barra clara: rango que contiene con certeza el valor real (Duncan–Davis). Punto: estimación RxC. Bigotes: intervalo de confianza del 95 % por bootstrap.</p></article>
-      <article class="card"><h3>Todos los grupos de la dimensión</h3><div id="chart-perfil-heat" class="chart"></div></article>
+      <article class="card">
+        <h3 id="pf-title"></h3>
+        <p class="subtitle" id="pf-hint"></p>
+        <div id="chart-perfil" class="chart chart-tall"></div>
+        <p class="legend-note"><span class="key key-solid"></span>Estimación <span class="key key-range"></span>Rango seguro (mínimo y máximo posibles)</p>
+        <div id="pf-table"></div>
+        <div id="pf-how"></div>
+      </article>
+      <details class="table-toggle" id="pf-heat-wrap"><summary>Ver todos los grupos a la vez</summary><div id="chart-perfil-heat" class="chart chart-tall"></div></details>
 
-      <div class="section-head sub"><h2>Secciones extremas: los barrios casi puros</h2><div id="ext-epi"></div></div>
-      <div class="controls">
-        <label>Tipo de sección <select id="ext-var"></select></label>
-        <div class="segmented" role="radiogroup" aria-label="Umbral">
-          <button data-top="1" aria-pressed="true">Top 1 %</button>
-          <button data-top="5" aria-pressed="false">Top 5 %</button>
-        </div>
+      <div class="section-head sub"><h2>Cómo votan los barrios más extremos</h2><span id="ext-epi"></span></div>
+      <p class="intro">Barrios reales que destacan mucho en un rasgo: los más ricos, los más envejecidos, los de más alquiler. Aquí no hay estimación: es su voto oficial.</p>
+      <div class="toolbar">
+        <div class="field"><span class="field-label">Barrios</span><select id="ext-var"></select></div>
+        <div class="field"><span class="field-label">Cuántos</span><div id="ext-top"></div></div>
       </div>
-      <article class="card"><h3 id="ext-title"></h3><div id="ext-meta" class="meta-line"></div><div id="chart-extremos" class="chart"></div></article>
+      <article class="card">
+        <div class="card-head"><h3 id="ext-title"></h3><span class="legend-chips"><span class="chip-soft">2023</span><span class="chip-solid">2026</span></span></div>
+        <p id="ext-meta" class="subtitle"></p>
+        <div id="chart-extremos" class="chart"></div>
+        <div id="ext-table"></div>
+      </article>
 
-      <div class="section-head sub"><h2>Micro-arquetipos reales</h2><div id="arch-epi"></div></div>
-      <p class="hint">Grupos de secciones con un perfil socioeconómico parecido, formados solo con variables observadas. El voto es el real de esas secciones.</p>
-      <div class="controls"><label>Arquetipo <select id="arch-select"></select></label></div>
-      <div class="grid-2">
-        <article class="card"><h3 id="arch-title"></h3><div id="arch-profile"></div></article>
-        <article class="card"><h3>Voto 2023 frente a 2026</h3><div id="chart-arch" class="chart"></div></article>
-      </div>
-      <article class="card"><h3>Mapa de arquetipos: cambio de voto</h3><div id="chart-arch-all" class="chart chart-tall"></div></article>
+      <div class="section-head sub"><h2>Tipos de barrios y pueblos</h2><span id="arch-epi"></span></div>
+      <p class="intro">Hemos agrupado los barrios y pueblos de España por cómo son: renta, edad, vivienda, trabajo. Pulsa un tipo para ver cómo vota.</p>
+      <div id="arch-cards" class="arch-cards"></div>
+      <article class="card" id="arch-detail">
+        <div class="card-head"><h3 id="arch-title"></h3><span class="legend-chips"><span class="chip-soft">2023</span><span class="chip-solid">2026</span></span></div>
+        <p id="arch-meta" class="subtitle"></p>
+        <div id="chart-arch" class="chart"></div>
+        <div id="arch-profile"></div>
+      </article>
+      <details class="table-toggle" id="arch-heat-wrap"><summary>Ver cómo cambió el voto en todos los tipos</summary><div id="chart-arch-all" class="chart chart-tall"></div></details>
     </section>
 
-    <!-- 3. Transferencias -->
+    <!-- 3. De donde vienen los votos -->
     <section class="panel" id="tab-transferencias" role="tabpanel" hidden>
       <div class="section-head">
-        <h2>Transferencias de voto 2023 → 2026</h2>
-        <div id="tr-epi"></div>
+        <h2>De dónde vienen los votos</h2>
+        <span class="epi epi-est">🟣 Estimación sobre datos reales</span>
       </div>
+      <p class="intro">Cómo se movieron los votantes entre 2023 y 2026: quién repitió, quién cambió de partido y quién se quedó en casa.</p>
       <div id="tr-status"></div>
-      <article class="card"><h3>Flujos estimados entre partidos y abstención</h3><div id="chart-sankey" class="chart chart-xl"></div></article>
-      <div class="controls">
-        <label>Partido de origen (2023) <select id="tr-origin"></select></label>
-        <div class="segmented" role="radiogroup" aria-label="Lectura de flujos">
-          <button data-flow="origin" aria-pressed="true">% del origen</button>
-          <button data-flow="dest" aria-pressed="false">% del destino</button>
-        </div>
+      <article class="card">
+        <h3>Del voto de 2023 (izquierda) al voto de 2026 (derecha)</h3>
+        <p class="subtitle">Cada franja es un grupo de votantes. Cuanto más ancha, más gente. Pasa el ratón para ver la cifra.</p>
+        <div id="chart-sankey" class="chart chart-xl"></div>
+        <div id="tr-how"></div>
+      </article>
+      <article class="card">
+        <h3>¿Cuántos votantes repiten partido?</h3>
+        <p class="subtitle">De cada 100 votantes de 2023, cuántos volvieron a votar al mismo partido en 2026.</p>
+        <div id="chart-fidelidad" class="chart"></div>
+      </article>
+      <div class="toolbar">
+        <div class="field"><span class="field-label">Mirar</span><div id="tr-mode"></div></div>
       </div>
-      <div class="grid-2">
-        <article class="card"><h3>Fidelidad de voto</h3><div id="chart-fidelidad" class="chart"></div></article>
-        <article class="card"><h3 id="tr-flow-title">Matriz de flujos</h3><div id="tabla-flujos"></div></article>
+      <div class="toolbar">
+        <div class="field wide"><span class="field-label" id="tr-party-label">Partido</span><div id="tr-origin"></div></div>
       </div>
-      <div class="section-head sub"><h2>Dónde más cambió el voto</h2><span class="epi epi-obs">🟢 Dato real observado</span></div>
-      <div class="controls">
-        <label>Nivel <select id="tc-level"><option value="provincias">Provincias</option><option value="municipios">Municipios (más de 1.000 electores)</option></select></label>
-        <label>Partido <select id="tc-party"></select></label>
+      <article class="card">
+        <h3 id="tr-flow-title"></h3>
+        <div id="chart-flujos" class="chart"></div>
+        <div id="tabla-flujos"></div>
+      </article>
+
+      <div class="section-head sub"><h2>Dónde más cambió el voto</h2><span class="epi epi-obs">🟢 Dato oficial</span></div>
+      <div class="toolbar">
+        <div class="field"><span class="field-label">Territorio</span><div id="tc-level"></div></div>
       </div>
-      <article class="card"><div id="tabla-cambios"></div></article>
+      <div class="toolbar">
+        <div class="field wide"><span class="field-label">Partido</span><div id="tc-party"></div></div>
+      </div>
+      <article class="card">
+        <h3 id="tc-title"></h3>
+        <div id="chart-cambios" class="chart chart-tall"></div>
+        <div id="tabla-cambios"></div>
+      </article>
     </section>
 
     <!-- 4. Mapa -->
     <section class="panel" id="tab-mapa" role="tabpanel" hidden>
       <div class="section-head">
-        <h2>Mapa: provincia, municipio y sección censal</h2>
-        <span class="epi epi-obs">🟢 Dato real observado</span>
+        <h2>Mapa calle a calle</h2>
+        <span class="epi epi-obs">🟢 Dato oficial</span>
       </div>
-      <div class="controls">
-        <label>Elección <select id="map-election">
-          <option value="2023">23J 2023</option><option value="2026" selected>29N 2026</option><option value="delta">Variación 2023 → 2026</option>
-        </select></label>
-        <label>Métrica <select id="map-metric"></select></label>
-        <label id="map-party-wrap">Partido <select id="map-party"></select></label>
-        <label>Nivel <select id="map-level">
-          <option value="prov">Provincias</option><option value="mun">Municipios</option>
-        </select></label>
-        <label class="grow">Buscar <input id="map-search" list="map-search-list" placeholder="Provincia o municipio" autocomplete="off"><datalist id="map-search-list"></datalist></label>
-        <button id="map-reset" class="btn-ghost">Vista de España</button>
+      <p class="intro">Del país entero a cada barrio. Pulsa una provincia para ver sus barrios uno a uno.</p>
+      <div class="toolbar">
+        <div class="field"><span class="field-label">Elección</span><div id="map-election"></div></div>
+        <div class="field"><span class="field-label">Qué ver</span><select id="map-metric"></select></div>
+        <div class="field" id="map-party-wrap"><span class="field-label">Partido</span><select id="map-party"></select></div>
+        <div class="field"><span class="field-label">Detalle</span><div id="map-level"></div></div>
+      </div>
+      <div class="toolbar">
+        <div class="field grow"><span class="field-label">Buscar</span><input id="map-search" list="map-search-list" placeholder="Escribe una provincia o un municipio" autocomplete="off"><datalist id="map-search-list"></datalist></div>
+        <div class="field"><span class="field-label">&nbsp;</span><button id="map-reset" class="btn-ghost">Ver toda España</button></div>
       </div>
       <div id="map-status"></div>
       <div class="map-shell">
@@ -145,68 +179,86 @@
         <div id="map-canarias" class="map-inset" aria-label="Recuadro de Canarias"></div>
         <div id="map-legend" class="map-legend"></div>
       </div>
-      <p class="footnote">Haz clic en una provincia para bajar a sección censal (se descarga solo esa provincia). Los porcentajes son sobre votos válidos.</p>
+      <p class="footnote">Los porcentajes son sobre los votos a partidos y en blanco. Pasa el ratón por una zona para ver su resultado.</p>
     </section>
 
-    <!-- 5. Socioeconomia, SHAP, voto dual y mesas -->
+    <!-- 5. Que influye en el voto -->
     <section class="panel" id="tab-socio" role="tabpanel" hidden>
       <div class="section-head">
-        <h2>Voto por deciles socioeconómicos</h2>
-        <span class="epi epi-obs">🟢 Dato real observado</span>
+        <h2>Qué influye en el voto</h2>
+        <span class="epi epi-obs">🟢 Dato oficial</span>
       </div>
-      <div class="controls">
-        <label>Elección <select id="dec-election"></select></label>
-        <label>Variable <select id="dec-var"></select></label>
+      <p class="intro">Qué rasgos de un barrio van de la mano de votar más o menos a cada partido: renta, edad, paro, vivienda… Que dos cosas vayan juntas no quiere decir que una cause la otra.</p>
+      <div class="toolbar">
+        <div class="field wide"><span class="field-label">Elección</span><div id="shap-year"></div></div>
       </div>
-      <article class="card"><h3 id="dec-title"></h3><div id="chart-deciles" class="chart"></div><div id="dec-range" class="footnote"></div></article>
+      <div class="toolbar">
+        <div class="field wide"><span class="field-label">Voto a</span><div id="shap-target"></div></div>
+      </div>
+      <article class="card">
+        <h3 id="shap-title">Factores que más suben o bajan el voto</h3>
+        <p class="legend-note"><span class="key key-up"></span>Sube el voto <span class="key key-down"></span>Baja el voto</p>
+        <div id="chart-shap" class="chart chart-tall"></div>
+        <div id="shap-how"></div>
+      </article>
 
-      <div class="section-head sub"><h2>Qué explica el voto: SHAP y regresión WLS</h2><span class="epi epi-obs">🟢 Modelo sobre datos reales observados</span></div>
-      <div class="controls"><label>Objetivo <select id="shap-target"></select></label></div>
-      <div id="shap-meta" class="meta-line"></div>
-      <div class="grid-2">
-        <article class="card"><h3>Importancia SHAP (gradient boosting)</h3><div id="chart-shap" class="chart chart-tall"></div></article>
-        <article class="card"><h3>Coeficientes WLS estandarizados</h3><div id="chart-wls" class="chart chart-tall"></div></article>
+      <div class="section-head sub"><h2>Cómo vota cada tramo de la población</h2><span class="epi epi-obs">🟢 Dato oficial</span></div>
+      <p class="intro">Ordenamos a todo el electorado de menos a más en un rasgo y lo partimos en diez tramos iguales. Así se ve, por ejemplo, cómo vota el 10 % de barrios con menos renta frente al 10 % con más.</p>
+      <div class="toolbar">
+        <div class="field"><span class="field-label">Elección</span><div id="dec-election"></div></div>
+        <div class="field"><span class="field-label">Rasgo</span><select id="dec-var"></select></div>
       </div>
-      <p class="footnote">SHAP: barras hacia la derecha si la variable empuja el voto al alza, hacia la izquierda si lo baja. WLS: efecto de subir una desviación típica, controlando el resto de variables y la comunidad autónoma. Barras atenuadas: no significativas (p ≥ 0,05).</p>
+      <article class="card">
+        <h3 id="dec-title"></h3>
+        <div id="chart-deciles" class="chart chart-tall"></div>
+        <p id="dec-range" class="footnote"></p>
+        <div id="dec-table"></div>
+      </article>
 
-      <div class="section-head sub"><h2>Voto dividido: Congreso frente a Senado</h2><span class="epi epi-obs">🟢 Dato real observado</span></div>
-      <div class="controls"><label>Elección <select id="split-election"></select></label></div>
+      <div class="section-head sub"><h2>Voto distinto en Congreso y Senado</h2><span class="epi epi-obs">🟢 Dato oficial</span></div>
+      <p class="intro">Mucha gente no vota igual en las dos papeletas. Aquí se compara el reparto de votos de cada cámara.</p>
+      <div class="toolbar"><div class="field"><span class="field-label">Elección</span><div id="split-election"></div></div></div>
       <div id="split-status"></div>
-      <div class="grid-2">
-        <article class="card"><h3>Nacional: % Congreso y % Senado</h3><div id="chart-split" class="chart"></div><div id="split-index" class="meta-line"></div></article>
-        <article class="card"><h3>Provincias con más voto dividido</h3><div id="tabla-split"></div></article>
-      </div>
+      <article class="card">
+        <div class="card-head"><h3>Congreso y Senado, partido a partido</h3><span class="legend-chips"><span class="chip-soft">Congreso</span><span class="chip-solid">Senado</span></span></div>
+        <div id="chart-split" class="chart"></div>
+        <p id="split-index" class="subtitle"></p>
+        <div id="tabla-split"></div>
+      </article>
 
-      <div class="section-head sub"><h2>Buscador de mesa electoral</h2><span class="epi epi-obs">🟢 Dato real observado</span></div>
-      <div class="controls">
-        <label>Provincia <select id="mesa-prov"><option value="">Elige provincia…</option></select></label>
-        <label>Elección <select id="mesa-election"></select></label>
-        <label class="grow">Filtrar <input id="mesa-filter" placeholder="Código de municipio, sección o mesa (ej. 28079 o 2807901001)"></label>
-        <label class="check"><input type="checkbox" id="mesa-anom"> Solo anomalías</label>
+      <div class="section-head sub"><h2>Busca tu mesa electoral</h2><span class="epi epi-obs">🟢 Dato oficial</span></div>
+      <p class="intro">El resultado de cada mesa. Marcamos las que se salen mucho de lo normal en su barrio: es una rareza estadística, no un indicio de fraude.</p>
+      <div class="toolbar">
+        <div class="field"><span class="field-label">Provincia</span><select id="mesa-prov"><option value="">Elige provincia…</option></select></div>
+        <div class="field"><span class="field-label">Elección</span><div id="mesa-election"></div></div>
+        <div class="field grow"><span class="field-label">Filtrar</span><input id="mesa-filter" placeholder="Código de municipio o de mesa (ej. 28079)"></div>
+        <label class="check"><input type="checkbox" id="mesa-anom"> Solo resultados inusuales</label>
       </div>
       <div id="mesa-status"></div>
-      <article class="card"><div id="tabla-mesas"></div></article>
+      <div id="tabla-mesas"></div>
     </section>
 
     <!-- 6. Simulador -->
     <section class="panel" id="tab-simulador" role="tabpanel" hidden>
       <div class="section-head">
-        <h2>Simulador del Congreso y del Senado</h2>
-        <span class="epi epi-obs">🟢 Base: escrutinio real por circunscripción</span>
+        <h2>Simulador de escaños</h2>
+        <span class="epi epi-obs">🟢 Parte del resultado oficial</span>
       </div>
+      <p class="intro">Mueve el voto de los partidos o cambia las reglas del reparto y mira cómo quedaría el Congreso.</p>
       <div id="sim-root"></div>
     </section>
 
-    <!-- 7. Datos y metodologia -->
+    <!-- 7. Datos y fuentes -->
     <section class="panel" id="tab-datos" role="tabpanel" hidden>
-      <div class="section-head"><h2>Datos abiertos y metodología</h2></div>
+      <div class="section-head"><h2>Datos y fuentes</h2></div>
+      <p class="intro">De dónde sale cada cifra, qué se puede saber y qué no, y cómo descargar todos los datos.</p>
       <div id="datos-root"></div>
     </section>
   </main>
 
   <footer class="site-footer">
     <div class="wrap">
-      <p>Observatorio Electoral de España. Fuentes: Ministerio del Interior (Infoelectoral), INE, SEPE, MIVAU. Código y datos en <a href="https://github.com/trading-optimizer-lab-org/observatorio-electoral-espana">GitHub</a>.</p>
+      <p>Observatorio Electoral de España. Fuentes: Ministerio del Interior, INE, SEPE y Ministerio de Vivienda. Código y datos en <a href="https://github.com/trading-optimizer-lab-org/observatorio-electoral-espana">GitHub</a>.</p>
       <p id="footer-generated"></p>
     </div>
   </footer>

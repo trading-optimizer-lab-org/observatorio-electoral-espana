@@ -19,6 +19,7 @@ Doble lectura: P(columna | grupo) y P(grupo | columna).
 from __future__ import annotations
 
 import logging
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -224,17 +225,20 @@ def estimate(N, X, T, blocks, n_boot: int = 100, seed: int = 0) -> dict:
     resid = ((Ta - That) ** 2 * w[:, None]).sum()
     tot = ((Ta - (w[:, None] * Ta).sum(axis=0)) ** 2 * w[:, None]).sum()
 
-    def embed(a, fill):
+    def embed(a, fill, absent_col=None):
+        """Columnas sin votos: tasa exacta 0 (absent_col); filas sin electorado: indefinidas (fill)."""
         shape = a.shape[:-2] + (R_full, C_full)
         out = np.full(shape, fill, dtype=float)
+        if absent_col is not None:
+            out[(..., *np.ix_(ar, ~ac))] = absent_col
         out[(..., *np.ix_(ar, ac))] = a
         return out
 
     return {
         "cells": embed(cells, 0.0),
-        "beta": embed(beta, np.nan),
-        "dd_lo": embed(lb, np.nan),
-        "dd_hi": embed(ub, np.nan),
+        "beta": embed(beta, np.nan, 0.0),
+        "dd_lo": embed(lb, np.nan, 0.0),
+        "dd_hi": embed(ub, np.nan, 0.0),
         "boot": embed(boot, 0.0),
         "fit_r2": float(1 - resid / tot) if tot > 0 else float("nan"),
         "margin_error": float(np.abs(M.sum(axis=2) - r).sum() / max(r.sum(), 1e-12)),
@@ -246,14 +250,32 @@ def estimate(N, X, T, blocks, n_boot: int = 100, seed: int = 0) -> dict:
     }
 
 
-def result_frame(res: dict, rows: list[str], cols: list[str], row_name: str, col_name: str) -> pd.DataFrame:
-    """Tabla larga con votos, doble lectura, IC 95 % bootstrap y cotas Duncan-Davis."""
+def result_frame(res: dict, rows: list[str], cols: list[str], row_name: str, col_name: str,
+                 drop_rows: bool = False, drop_cols: bool = False) -> pd.DataFrame:
+    """Tabla larga con votos, doble lectura, IC 95 % bootstrap y cotas Duncan-Davis.
+
+    drop_rows / drop_cols quitan las filas (grupos u origenes) y columnas (partidos) sin ningun voto, p. ej.
+    FRENTE_AMPLIO y SALF en 2023: no tienen tasas definidas y dejarian nodos vacios en el Sankey.
+    """
+    keep = np.ones(res["cells"].shape, bool)
+    if drop_rows:
+        keep &= res["active_rows"][:, None]
+    if drop_cols:
+        keep &= res["active_cols"][None, :]
+    return _result_frame(res, rows, cols, row_name, col_name)[keep.ravel()].reset_index(drop=True)
+
+
+def _result_frame(res: dict, rows: list[str], cols: list[str], row_name: str, col_name: str) -> pd.DataFrame:
     cells = res["cells"]
     p_cg, p_gc = _derived(cells)
     b_cg, b_gc = _derived(res["boot"])
 
     def q(a, p):
-        return np.nanpercentile(a, p, axis=0) if res["n_boot"] else np.full(cells.shape, np.nan)
+        if not res["n_boot"]:
+            return np.full(cells.shape, np.nan)
+        with warnings.catch_warnings():  # filas/columnas sin votos: todo NaN, se descartan con drop_rows/cols
+            warnings.filterwarnings("ignore", "All-NaN slice", RuntimeWarning)
+            return np.nanpercentile(a, p, axis=0)
 
     size = cells.sum(axis=1, keepdims=True)
     col_total = cells.sum(axis=0, keepdims=True)
@@ -336,7 +358,8 @@ def _profiles(ctx: Context, eid: str, diag: dict) -> list[pd.DataFrame]:
             diag.setdefault("skipped", []).append({"key": key, "reason": f"error: {exc!r}"})
             log.exception("RxC %s fallo", key)
             continue
-        f = result_frame(res, list(X.columns), CATEGORIES, "group", "party").rename(columns=PROFILE_RENAME)
+        f = result_frame(res, list(X.columns), CATEGORIES, "group", "party",
+                         drop_cols=True).rename(columns=PROFILE_RENAME)
         profiles.append(f.assign(election_id=eid, group_set=name, group_type="compositional",
                                  unit=pi["unit"], data_status=pi["data_status"],
                                  epistemic_level="ecological_inferred"))
@@ -350,6 +373,7 @@ def _profiles(ctx: Context, eid: str, diag: dict) -> list[pd.DataFrame]:
                 diag.setdefault("skipped", []).append({"key": key, "reason": "sin unidades validas"})
                 continue
             f = _observed_profile(pi["N"][idx], X.loc[idx], pi["T"].loc[idx])
+            f = f[f["party"].isin(dd.active_categories(pi["N"][idx], pi["T"].loc[idx]))]
         except Exception as exc:
             diag.setdefault("skipped", []).append({"key": key, "reason": f"error: {exc!r}"})
             log.exception("Perfil %s fallo", key)
@@ -370,7 +394,8 @@ def _transfers(ctx: Context, diag: dict) -> pd.DataFrame:
         log.warning("Transferencias omitidas: %s", problem)
         return pd.DataFrame()
     res = estimate(ti["N"], ti["X"], ti["T"], ti["prov_code"], n_boot=ctx.n_boot, seed=ctx.seed)
-    transfers = result_frame(res, CATEGORIES, CATEGORIES, "origin", "destination").rename(columns=TRANSFER_RENAME)
+    transfers = result_frame(res, CATEGORIES, CATEGORIES, "origin", "destination",
+                             drop_rows=True, drop_cols=True).rename(columns=TRANSFER_RENAME)
     transfers["is_loyalty"] = transfers["origin"] == transfers["destination"]
     transfers = transfers.assign(
         origin_election=E23, destination_election=E26, unit=ti["unit"],

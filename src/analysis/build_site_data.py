@@ -26,10 +26,19 @@ GROUP_SET_LABELS = {
     **{k: v[1] for k, v in CONTEXTUAL.items()},
 }
 SITE_BUDGET_BYTES = 12 * 1024 * 1024
+# Colores de reserva: manda el color oficial de party_mapping (catalogo de la difusion del 29N) si existe.
 DEFAULT_COLORS = {"PP": "#1d84ce", "PSOE": "#e30613", "VOX": "#63be21", "SUMAR": "#e51c55", "PODEMOS": "#6c2a76",
-                  "ERC": "#ffb232", "JUNTS": "#00c3b2", "EH_BILDU": "#2bbfa4", "PNV": "#4aae4a", "BNG": "#76b3dd",
-                  "CC": "#ffd700", "UPN": "#0d4c8c", "SALF": "#5b5b5b", "SUMAR_PODEMOS": "#a3195b",
-                  "OTROS": "#9e9e9e", "ABSTENCION": "#d0d0d0"}
+                  "FRENTE_AMPLIO": "#D91E63", "SALF": "#7A5C38", "ERC": "#ffb232", "JUNTS": "#00c3b2",
+                  "EH_BILDU": "#2bbfa4", "PNV": "#4aae4a", "BNG": "#76b3dd", "CC": "#ffd700", "UPN": "#0d4c8c",
+                  "ADELANTE_ANDALUCIA": "#24c87f", "COMPROMIS": "#f15722", "PACMA": "#8da000",
+                  "SUMAR_PODEMOS": "#a3195b", "OTROS": "#9e9e9e", "ABSTENCION": "#d0d0d0"}
+# Nombre canonico por familia: party_mapping trae la primera sigla territorial (PSC-PSOE, ARAMES-FRONT AMPLI...).
+CANONICAL_NAMES = {"PP": "PP", "PSOE": "PSOE", "VOX": "Vox", "SUMAR": "Sumar", "FRENTE_AMPLIO": "Frente Amplio",
+                   "PODEMOS": "Podemos", "SALF": "Se Acabó la Fiesta", "ERC": "ERC", "JUNTS": "Junts",
+                   "EH_BILDU": "EH Bildu", "PNV": "PNV", "BNG": "BNG", "ADELANTE_ANDALUCIA": "Adelante Andalucía",
+                   "COMPROMIS": "Compromís", "CC": "Coalición Canaria", "UPN": "UPN", "PACMA": "PACMA",
+                   "SUMAR_PODEMOS": "Sumar + Podemos", "OTROS": "Otros", "ABSTENCION": "Abstención"}
+TOP_CHANGE_PARTIES = ["PP", "PSOE", "VOX", "SUMAR", "FRENTE_AMPLIO", "PODEMOS", "SALF"]
 
 
 def num(x, nd: int = 2):
@@ -60,16 +69,18 @@ def write_json(path: Path, obj) -> int:
 
 
 def party_info(ctx: Context) -> dict[str, dict]:
-    info = {k: {"name": k, "color": c} for k, c in DEFAULT_COLORS.items()}
+    info = {k: {"name": CANONICAL_NAMES.get(k, k), "color": c} for k, c in DEFAULT_COLORS.items()}
     pm = ctx.inputs.get("party_map")
     if pm is not None and "party_family" in pm.columns:
         for fam, g in pm.groupby("party_family"):
-            name = g["party_name"].dropna().iloc[0] if "party_name" in g and g["party_name"].notna().any() else fam
+            name = CANONICAL_NAMES.get(fam) or (
+                g["party_name"].dropna().iloc[0] if "party_name" in g and g["party_name"].notna().any() else fam)
             color = g["color_hex"].dropna().iloc[0] if "color_hex" in g and g["color_hex"].notna().any() else None
             info[fam] = {"name": str(name), "color": str(color or info.get(fam, {}).get("color", "#9e9e9e"))}
-    info["SUMAR_PODEMOS"] = {"name": "SUMAR + PODEMOS", "color": DEFAULT_COLORS["SUMAR_PODEMOS"]}
-    info["OTROS"] = {"name": "Otros (incl. blanco y nulo en matrices sobre censo)", "color": DEFAULT_COLORS["OTROS"]}
-    info["ABSTENCION"] = {"name": "Abstencion", "color": DEFAULT_COLORS["ABSTENCION"]}
+    info["SUMAR_PODEMOS"] = {"name": CANONICAL_NAMES["SUMAR_PODEMOS"], "color": DEFAULT_COLORS["SUMAR_PODEMOS"]}
+    info["OTROS"] = {"name": CANONICAL_NAMES["OTROS"], "color": DEFAULT_COLORS["OTROS"],
+                     "note": "En perfiles y transferencias (sobre censo) incluye blanco y nulo"}
+    info["ABSTENCION"] = {"name": CANONICAL_NAMES["ABSTENCION"], "color": DEFAULT_COLORS["ABSTENCION"]}
     return info
 
 
@@ -217,7 +228,7 @@ def _top_changes(ctx: Context, level: str, min_censo: int, n: int = 10) -> list[
     s23, s26 = valid_shares(w23.loc[idx]), valid_shares(w26.loc[idx])
     name_col = "prov_name" if level == "prov_code" else "mun_name"
     out = []
-    for p in PARTIES[:5] + ["SUMAR_PODEMOS", "PARTICIPACION"]:
+    for p in TOP_CHANGE_PARTIES + ["SUMAR_PODEMOS", "PARTICIPACION"]:
         d = (s26[p] - s23[p]) * 100
         for code in d.abs().sort_values(ascending=False).index[:n]:
             out.append({"party": p, "code": code,
@@ -239,8 +250,10 @@ def build_transfers(ctx: Context, transfers: pd.DataFrame, granularity: dict) ->
                    "censo_2023": int(transfers["censo_2023"].iat[0]), "censo_2026": int(transfers["censo_2026"].iat[0]),
                    "data_status_2026": transfers["data_status"].iat[0],
                    "base": "Proporciones de cada censo aplicadas al censo 2026 de las unidades comunes (sin CERA)"}
-    for yr in ("2023", "2026"):
-        for c in CATEGORIES:
+    out["origins"] = [c for c in CATEGORIES if c in set(transfers["origin"])]
+    out["destinations"] = [c for c in CATEGORIES if c in set(transfers["destination"])]
+    for yr, cats in (("2023", out["origins"]), ("2026", out["destinations"])):
+        for c in cats:
             out["nodes"].append({"id": f"{yr}:{c}", "label": pinfo.get(c, {}).get("name", c), "party": c,
                                  "election": yr, "color": pinfo.get(c, {}).get("color")})
     pos = {n["id"]: i for i, n in enumerate(out["nodes"])}

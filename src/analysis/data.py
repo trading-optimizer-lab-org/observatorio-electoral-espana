@@ -18,7 +18,9 @@ E26 = "2026_11_29_GEN"
 ELECTIONS = (E23, E26)
 ELECTION_LABELS = {E23: "23J 2023", E26: "29N 2026"}
 ELECTION_DATES = {E23: "2023-07-23", E26: "2026-11-29"}
-PARTIES = ["PP", "PSOE", "VOX", "SUMAR", "PODEMOS", "ERC", "JUNTS", "EH_BILDU", "PNV"]
+# FRENTE_AMPLIO y SALF solo concurren en 2026 (0 votos en 2023): los modulos quitan las categorias sin votos
+# de cada eleccion en vez de publicarlas vacias.
+PARTIES = ["PP", "PSOE", "VOX", "SUMAR", "FRENTE_AMPLIO", "PODEMOS", "SALF", "ERC", "JUNTS", "EH_BILDU", "PNV"]
 CATEGORIES = PARTIES + ["OTROS", "ABSTENCION"]
 MIN_COVERAGE = 0.85
 
