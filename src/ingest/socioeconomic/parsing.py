@@ -20,14 +20,17 @@ _AGE_RANGE_RE = re.compile(r"(\d+)\s*a\s*(\d+)")
 _AGE_OPEN_RE = re.compile(r"(\d+)\s*y\s*mas")
 
 
-def parse_es_number(value: str | None) -> float | None:
-    """Convierte un número en formato español a float. Devuelve None si es secreto o vacío."""
+def parse_es_number(value: str | None, decimal: str = ",") -> float | None:
+    """Convierte un número en formato español a float. Devuelve None si es secreto o vacío.
+
+    decimal='.' para las tablas del INE exportadas con punto decimal ("34.2").
+    """
     if value is None:
         return None
     s = value.strip().replace(" ", "").replace(" ", "")
     if s.lower() in _MISSING or s.startswith("<"):
         return None
-    s = s.replace(".", "").replace(",", ".")
+    s = s.replace(",", "") if decimal == "." else s.replace(".", "").replace(",", ".")
     try:
         return float(s)
     except ValueError:
@@ -53,10 +56,10 @@ def extract_cumun(label: str | None) -> str | None:
 
 
 def norm_text(s: str | None) -> str:
-    """Minúsculas sin tildes ni espacios sobrantes, para comparar etiquetas del INE."""
+    """Minúsculas sin tildes, BOM ni espacios sobrantes, para comparar etiquetas del INE."""
     if not s:
         return ""
-    s = unicodedata.normalize("NFKD", s)
+    s = unicodedata.normalize("NFKD", s.replace("﻿", ""))
     s = "".join(c for c in s if not unicodedata.combining(c))
     return " ".join(s.lower().split())
 
@@ -99,6 +102,55 @@ def _read_head(path: Path, n: int = 200_000) -> bytes:
         return f.read(n)
 
 
+# Nombres de la columna temporal. Verificado el 2026-12-01: las tablas ADRH 30949 y 31183
+# traen 'Period' en vez de 'Periodo'.
+_PERIOD_NAMES = ("periodo", "period", "ano", "anio", "fecha")
+
+
+class IneFormatError(ValueError):
+    """CSV del INE sin la estructura esperada (cabecera sin periodo, HTML, vacío...)."""
+
+    def __init__(self, msg: str, header: list[str]):
+        super().__init__(f"{msg}; cabecera={header!r}")
+        self.header = header
+
+
+def ine_csv_layout(first_line: str) -> tuple[str, list[str], int]:
+    """Separador, cabeceras normalizadas e índice del periodo. Lanza IneFormatError si no cuadra."""
+    sep = "\t" if first_line.count("\t") > first_line.count(";") else ";"
+    header = next(csv.reader([first_line.strip("\r\n")], delimiter=sep), [])
+    names = [norm_text(h) for h in header]
+    idx_per = next((names.index(n) for n in _PERIOD_NAMES if n in names), None)
+    if idx_per is None or len(names) < 2:
+        raise IneFormatError("CSV INE sin columna de periodo", header)
+    return sep, names, idx_per
+
+
+_DOT_DECIMAL_RE = re.compile(r"\d\.(\d{1,2}|\d{4,})$")
+
+
+def ine_decimal(values: list[str]) -> str:
+    """',' (formato español) salvo que la muestra traiga punto decimal y ninguna coma.
+
+    Verificado el 2026-12-01: las tablas ADRH 30949 y 31183 publican "34.2" (punto decimal);
+    el resto usa "34,2" y "772.892" (punto de miles, siempre en grupos de 3 cifras).
+    """
+    vals = [v.strip() for v in values]
+    if any("," in v for v in vals):
+        return ","
+    return "." if any(_DOT_DECIMAL_RE.search(v) for v in vals) else ","
+
+
+def check_ine_csv(path: Path) -> str | None:
+    """None si el fichero es un CSV del INE legible; si no, el motivo con las cabeceras."""
+    try:
+        with path.open("r", encoding=detect_encoding(path), newline="") as f:
+            ine_csv_layout(f.readline())
+    except (IneFormatError, OSError, UnicodeDecodeError) as e:
+        return str(e)[:300]
+    return None
+
+
 def iter_ine_csv(path: Path) -> Iterator[dict]:
     """Recorre un CSV del INE fila a fila sin cargarlo entero.
 
@@ -108,16 +160,16 @@ def iter_ine_csv(path: Path) -> Iterator[dict]:
     """
     enc = detect_encoding(path)
     with path.open("r", encoding=enc, newline="") as f:
-        first = f.readline()
-        sep = "\t" if first.count("\t") > first.count(";") else ";"
-        header = next(csv.reader([first], delimiter=sep))
-        names = [norm_text(h) for h in header]
+        sep, names, idx_per = ine_csv_layout(f.readline())
+        sample = [line.rsplit(sep, 1)[-1] for _, line in zip(range(5000), f)]
+        decimal = ine_decimal(sample)
+        f.seek(0)
+        f.readline()
         idx_sec = names.index("secciones") if "secciones" in names else None
         idx_mun = names.index("municipios") if "municipios" in names else None
-        idx_per = names.index("periodo")
         idx_sex = names.index("sexo") if "sexo" in names else None
         idx_val = len(names) - 1
-        geo = {"provincias", "municipios", "distritos", "secciones", "periodo", "sexo"}
+        geo = {"provincias", "municipios", "distritos", "secciones", "sexo", *_PERIOD_NAMES}
         idx_dims = [i for i, n in enumerate(names[:-1]) if n not in geo]
         for row in csv.reader(f, delimiter=sep):
             if len(row) < len(names):
@@ -129,7 +181,7 @@ def iter_ine_csv(path: Path) -> Iterator[dict]:
                 "dims": [norm_text(row[i]) for i in idx_dims],
                 "sexo": norm_text(row[idx_sex]) if idx_sex is not None else "",
                 "year": int(per[:4]) if per[:4].isdigit() else None,
-                "value": parse_es_number(row[idx_val]),
+                "value": parse_es_number(row[idx_val], decimal),
             }
 
 

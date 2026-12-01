@@ -19,8 +19,12 @@ from ingest.socioeconomic.builders import (
     afiliacion_from_rows,
     collect_tenencia_2021,
 )
+from ingest.socioeconomic import sources
 from ingest.socioeconomic.parsing import (
+    IneFormatError,
     age_group,
+    check_ine_csv,
+    ine_decimal,
     extract_cumun,
     extract_cusec,
     iter_ine_csv,
@@ -372,3 +376,72 @@ def test_empleo_con_afiliacion():
     assert rows["01003"]["afiliados_total"] is None and rows["01003"]["pct_autonomos_reta"] is None
     assert r["precio_vivienda_m2"] is None
     assert not out_of_range(list(rows.values()))
+
+
+# --- Fallo real en GitHub Actions (2026-12-01): las tablas ADRH 30949 y 31183 traen 'Period'.
+
+def test_ine_csv_header_period_alias(tmp_path):
+    # Esas dos tablas también usan punto decimal ("34.2"): no debe leerse como 342.
+    text = ADRH_RELATIVO.replace(";Periodo;", ";Period;").replace(",", ".")
+    p = _write(tmp_path, "30949.csv", text)
+    assert check_ine_csv(p) is None
+    rows = build_renta({"adrh_umbral_relativo": [p]})
+    assert rows[0]["year"] == 2024 and rows[0]["tasa_pobreza_60"] == pytest.approx(17.0)
+    assert not out_of_range(rows)
+
+
+def test_ine_decimal_detection():
+    assert ine_decimal(["34.2", "8.7"]) == "."
+    assert ine_decimal(["772.892", "1.526.030", "12"]) == ","
+    assert ine_decimal(["14.781,0", "34.2"]) == ","
+    assert parse_es_number("34.2", ".") == pytest.approx(34.2)
+    assert parse_es_number("1,234.5", ".") == pytest.approx(1234.5)
+
+
+def test_ine_csv_bom_and_spaces_in_header(tmp_path):
+    # BOM duplicado (queda dentro del texto tras decodificar) y espacios/mayúsculas en cabeceras.
+    text = BOM + ADRH_RELATIVO.replace(";Periodo;", "; PERIODO ;")
+    p = _write(tmp_path, "t.csv", text)
+    assert norm_text(BOM + " Año ") == "ano"
+    assert [r["year"] for r in iter_ine_csv(p)] == [2024, 2024, 2024]
+
+
+def test_ine_csv_without_period_is_rejected(tmp_path):
+    p = _write(tmp_path, "bad.csv", BOM + "Municipios;Secciones;Total\n02001 A;0200101001 S;1,0\n")
+    msg = check_ine_csv(p)
+    assert msg and "periodo" in msg and "Secciones" in msg
+    with pytest.raises(IneFormatError):
+        list(iter_ine_csv(p))
+
+
+def _client(responses: list[tuple[int, bytes]]):
+    httpx = pytest.importorskip("httpx")
+    calls = []
+
+    def handler(request):
+        status, body = responses[min(len(calls), len(responses) - 1)]
+        calls.append(str(request.url))
+        return httpx.Response(status, content=body)
+
+    return httpx.Client(transport=httpx.MockTransport(handler)), calls
+
+
+def test_download_retries_html_200_then_ok(tmp_path, monkeypatch):
+    monkeypatch.setattr(sources, "BACKOFF_S", 0)
+    good = ADRH_RELATIVO.encode("utf-8")
+    http, calls = _client([(200, b"<!DOCTYPE html><html>limite</html>"), (502, b""), (200, good)])
+    log = sources.SourceLog()
+    dest = tmp_path / "t.csv"
+    assert sources.download(http, ["https://x/1.csv"], dest, log, "ine", validate=check_ine_csv)
+    assert len(calls) == 3 and dest.read_bytes() == good and log.entries[-1]["ok"]
+
+
+def test_download_gives_up_on_malformed_and_logs_header(tmp_path, monkeypatch):
+    monkeypatch.setattr(sources, "BACKOFF_S", 0)
+    http, calls = _client([(200, (BOM + "Municipios;Total\n02001 A;1\n").encode("utf-8"))])
+    log = sources.SourceLog()
+    dest = tmp_path / "t.csv"
+    ok = sources.download(http, ["https://x/1.csv", "https://y/1.csv"], dest, log, "ine",
+                          retries=2, validate=check_ine_csv)
+    assert not ok and not dest.exists() and len(calls) == 4
+    assert "Municipios" in log.last_error("https://x/1.csv")

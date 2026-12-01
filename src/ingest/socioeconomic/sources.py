@@ -12,6 +12,7 @@ import json
 import os
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -31,6 +32,8 @@ INE_TABLE_URLS = [
 ]
 # Mirror opcional (por ejemplo una GitHub Release con los CSV crudos): {id} se sustituye.
 MIRROR_ENV = "SOCIOECO_INE_MIRROR"
+# Espera base entre reintentos (2, 4, 8, 16 s). El INE responde a veces 502 o una página HTML.
+BACKOFF_S = 2.0
 
 TABLE_SPECS = {
     "adrh_renta": (353, "DIST-SECC-MUN", "Indicadores de renta media y mediana"),
@@ -102,6 +105,10 @@ class SourceLog:
     def add(self, **kw) -> None:
         self.entries.append(kw)
 
+    def last_error(self, url: str) -> str:
+        return next((e.get("error", "") for e in reversed(self.entries)
+                     if e.get("url") == url and not e.get("ok")), "")
+
 
 def client() -> httpx.Client:
     return httpx.Client(headers={"User-Agent": USER_AGENT}, follow_redirects=True,
@@ -133,8 +140,13 @@ def discover_table_ids(http: httpx.Client, log: SourceLog) -> dict[str, list[int
 
 
 def download(http: httpx.Client, urls: list[str], dest: Path, log: SourceLog, label: str,
-             retries: int = 3) -> bool:
-    """Descarga a disco probando cada URL con reintentos. Devuelve True si alguna funcionó."""
+             retries: int = 4, validate: Callable[[Path], str | None] | None = None) -> bool:
+    """Descarga a disco probando cada URL con reintentos y espera creciente.
+
+    Una respuesta 200 vacía, en HTML (página de error o de límite de peticiones) o que no pasa
+    `validate` se trata como fallo temporal: se reintenta y luego se prueba la siguiente URL.
+    Devuelve True si alguna funcionó.
+    """
     last = ""
     for url in urls:
         for attempt in range(retries):
@@ -149,13 +161,16 @@ def download(http: httpx.Client, urls: list[str], dest: Path, log: SourceLog, la
                         for chunk in r.iter_bytes(1 << 20):
                             f.write(chunk)
                 if dest.stat().st_size == 0 or _looks_like_html(dest):
-                    last = "respuesta vacía o HTML"
-                    break
-                log.add(kind=label, url=url, ok=True, bytes=dest.stat().st_size)
-                return True
+                    last = "respuesta 200 vacía o HTML"
+                else:
+                    last = validate(dest) if validate else None
+                    if last is None:
+                        log.add(kind=label, url=url, ok=True, bytes=dest.stat().st_size)
+                        return True
             except httpx.HTTPError as e:
                 last = str(e)[:200]
-                time.sleep(2 * (attempt + 1))
+            if attempt < retries - 1:
+                time.sleep(BACKOFF_S * 2 ** attempt)
     log.add(kind=label, url=urls[0], ok=False, error=last, tried=urls)
     dest.unlink(missing_ok=True)
     return False

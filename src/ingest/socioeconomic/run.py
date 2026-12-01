@@ -20,6 +20,7 @@ import httpx
 
 from . import builders as b
 from . import sources as s
+from .parsing import check_ine_csv
 
 log = logging.getLogger("ingest.socioeconomic")
 
@@ -70,7 +71,10 @@ def _download_group(http: httpx.Client, ids: dict[str, list[int]], kinds: list[s
     def fetch(job):
         kind, tid = job
         dest = raw / f"{kind}_{tid}.csv"
-        ok = s.download(http, s.ine_table_urls(tid), dest, srclog, label=f"ine_{kind}")
+        urls = s.ine_table_urls(tid)
+        ok = s.download(http, urls, dest, srclog, label=f"ine_{kind}", validate=check_ine_csv)
+        if not ok:
+            log.warning("Tabla INE %s (%s) descartada: %s", tid, kind, srclog.last_error(urls[0]))
         return kind, tid, dest if ok else None
 
     paths: dict[str, list[Path]] = {k: [] for k in kinds}
@@ -81,6 +85,13 @@ def _download_group(http: httpx.Client, ids: dict[str, list[int]], kinds: list[s
     for k in kinds:
         log.info("%s: %d tablas OK, %d fallidas", k, len(paths[k]), len(failed[k]))
     return paths, failed
+
+
+def _record_errors(manifest: dict, failed: dict[str, list[int]], srclog: s.SourceLog) -> None:
+    """Motivo de cada tabla descartada (HTTP, HTML con 200 o cabeceras exactas si viene malformada)."""
+    for tids in failed.values():
+        for tid in tids:
+            manifest["failed_table_errors"][str(tid)] = srclog.last_error(s.ine_table_urls(tid)[0])
 
 
 def _cleanup(paths: dict[str, list[Path]]) -> None:
@@ -129,6 +140,7 @@ def run(output_dir: Path, workers: int, sepe_start: int) -> dict:
         "pipeline": "ingest.socioeconomic",
         "outputs": {},
         "failed_tables": {},
+        "failed_table_errors": {},
         "limitations": LIMITATIONS,
     }
     try:
@@ -139,6 +151,7 @@ def run(output_dir: Path, workers: int, sepe_start: int) -> dict:
 
             paths, failed = _download_group(http, ids, RENTA_KINDS, raw, srclog, workers)
             manifest["failed_tables"].update({k: v for k, v in failed.items() if v})
+            _record_errors(manifest, failed, srclog)
             renta = b.build_renta(paths)
             _cleanup(paths)
             manifest["outputs"]["ine_renta_cusec"] = _write(
@@ -147,6 +160,7 @@ def run(output_dir: Path, workers: int, sepe_start: int) -> dict:
 
             paths, failed = _download_group(http, ids, CENSO_KINDS, raw, srclog, workers)
             manifest["failed_tables"].update({k: v for k, v in failed.items() if v})
+            _record_errors(manifest, failed, srclog)
             c21 = raw / "C2021_Indicadores.csv"
             if s.download(http, s.CENSO2021_INDICADORES_URLS, c21, srclog, label="ine_censo2021_indicadores"):
                 paths["censo2021_indicadores"] = [c21]
