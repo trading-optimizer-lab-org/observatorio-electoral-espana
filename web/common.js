@@ -30,13 +30,17 @@ const NICE_NAMES = {
   NC: "Nueva Canarias", UPC_CANARIAS: "Unidad del Pueblo Canario", CS: "Ciudadanos", ADELANTE_ANDALUCIA: "Adelante Andalucía",
   COMPROMIS: "Compromís", PACMA: "PACMA",
 };
-const SMALL = new Set(["de", "del", "la", "las", "el", "los", "y", "e", "por", "en", "para"]);
+const SMALL = new Set(["de", "del", "la", "las", "el", "los", "y", "e", "por", "en", "para", "dels", "dos", "al"]);
+// El escrutinio trae algunos nombres sin tilde: se reponen al pasarlos a tipo titulo.
+const ACCENTS = { agrupacion: "agrupación", federacion: "federación", aragon: "aragón", union: "unión", vacios: "vacíos", leon: "león",
+  accion: "acción", liberacion: "liberación", democrata: "demócrata", autonomos: "autónomos", pais: "país" };
 // Nombre legible: el de NICE_NAMES o, si viene todo en mayusculas con varias palabras, en tipo titulo.
 export function cleanName(raw) {
   const t = String(raw ?? "").trim();
   if (NICE_NAMES[t]) return NICE_NAMES[t];
   if (/\s/.test(t) && t === t.toUpperCase() && /[A-ZÁÉÍÓÚÑ]/.test(t)) {
-    return t.toLowerCase().split(/\s+/).map((w, i) => (i > 0 && SMALL.has(w) ? w : w.charAt(0).toUpperCase() + w.slice(1))).join(" ");
+    return t.toLowerCase().split(/\s+/).map((w) => ACCENTS[w] || w)
+      .map((w, i) => (i > 0 && SMALL.has(w) ? w : w.charAt(0).toUpperCase() + w.slice(1))).join(" ");
   }
   return t;
 }
@@ -99,8 +103,21 @@ export function lib(name) {
 }
 
 const FONT = "Inter, system-ui, sans-serif";
+// Ancho a partir del cual un grafico se considera estrecho (movil): etiquetas partidas en lineas y textos mas cortos.
+export const isNarrow = (el) => ((typeof el === "string" ? document.getElementById(el) : el)?.clientWidth || 900) < 520;
+function wrapLabel(t, max = 15) {
+  if (typeof t !== "string" || t.includes("<br>") || t.length <= max) return t;
+  const lines = [""];
+  t.split(" ").forEach((w) => {
+    const last = lines[lines.length - 1];
+    if (last && (last + " " + w).length > max) lines.push(w);
+    else lines[lines.length - 1] = last ? `${last} ${w}` : w;
+  });
+  return lines.join("<br>");
+}
 export async function plot(el, data, layout = {}, config = {}) {
   const Plotly = await lib("plotly");
+  const narrow = isNarrow(el);
   const base = {
     separators: ",.",
     font: { family: FONT, size: 13, color: "#1f2933" },
@@ -108,11 +125,19 @@ export async function plot(el, data, layout = {}, config = {}) {
     margin: { l: 60, r: 20, t: 20, b: 50 }, hoverlabel: { font: { family: FONT }, bgcolor: "#fff", bordercolor: "#d8dee6" },
     legend: { orientation: "h", y: -0.15 },
     xaxis: { gridcolor: "#eef1f4", zerolinecolor: "#cfd6de", ...layout.xaxis },
-    yaxis: { gridcolor: "#eef1f4", zerolinecolor: "#cfd6de", ...layout.yaxis },
+    yaxis: { gridcolor: "#eef1f4", zerolinecolor: "#cfd6de", ticksuffix: layout.yaxis?.automargin ? "  " : "",
+      ...(narrow && layout.yaxis?.automargin ? { tickfont: { size: 11.5 } } : {}), ...layout.yaxis },
   };
   const node = typeof el === "string" ? document.getElementById(el) : el;
   if (!node) return null;
   if (!node._fullLayout) node.innerHTML = ""; // quita avisos de "sin datos" previos
+  if (narrow) {
+    data = data.map((t) => ((t.orientation === "h" || t.type === "heatmap") && Array.isArray(t.y) ? { ...t, y: t.y.map((v) => wrapLabel(v)) } : t));
+  }
+  // Para lectores de pantalla el grafico es una imagen con el titulo de su tarjeta; las cifras estan en la tabla de debajo.
+  const title = node.closest(".card, details")?.querySelector("h2, h3, summary")?.textContent?.trim();
+  node.setAttribute("role", "img");
+  node.setAttribute("aria-label", title ? `Gráfico: ${title}` : "Gráfico");
   return Plotly.react(node, data, { ...base, ...layout, xaxis: base.xaxis, yaxis: base.yaxis },
     { responsive: true, displaylogo: false, displayModeBar: false, locale: "es", ...config });
 }
@@ -120,13 +145,14 @@ export async function plot(el, data, layout = {}, config = {}) {
 const nf0 = new Intl.NumberFormat("es-ES", { useGrouping: "always", maximumFractionDigits: 0 });
 const nf1 = new Intl.NumberFormat("es-ES", { useGrouping: "always", minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const nf2 = new Intl.NumberFormat("es-ES", { useGrouping: "always", minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const minus = (t) => t.replace("-", "−");
 export const fmt = {
   int: (v) => (v == null ? "—" : nf0.format(v)),
-  pct: (v, d = 1) => (v == null ? "—" : `${(d === 2 ? nf2 : d === 0 ? nf0 : nf1).format(v)} %`),
-  pp: (v) => (v == null ? "—" : `${v > 0 ? "+" : ""}${nf1.format(v)} puntos`),
+  pct: (v, d = 1) => (v == null ? "—" : `${(d === 2 ? nf2 : d === 0 ? nf0 : nf1).format(v)} %`), // espacio duro: el % no salta de linea
+  pp: (v) => (v == null ? "—" : `${v > 0 ? "+" : ""}${minus(nf1.format(v))} puntos`),
   num: (v, d = 1) => (v == null ? "—" : (d === 0 ? nf0 : d === 2 ? nf2 : nf1).format(v)),
-  signed: (v) => (v == null ? "—" : `${v > 0 ? "+" : ""}${nf0.format(v)}`),
-  signed1: (v) => (v == null ? "—" : `${v > 0 ? "+" : ""}${nf1.format(v)}`),
+  signed: (v) => (v == null ? "—" : `${v > 0 ? "+" : ""}${minus(nf0.format(v))}`),
+  signed1: (v) => (v == null ? "—" : `${v > 0 ? "+" : ""}${minus(nf1.format(v))}`),
 };
 
 export function esc(s) {
@@ -135,8 +161,8 @@ export function esc(s) {
 
 // Etiquetas de origen del dato: dos, claras. Las cotas exactas y la inferencia se presentan juntas como estimacion.
 const EPI = {
-  observed: ["epi-obs", "🟢 Dato oficial"],
-  estimate: ["epi-est", "🟣 Estimación sobre datos reales"],
+  observed: ["epi-obs", "Dato oficial"],
+  estimate: ["epi-est", "Estimación sobre datos reales"],
 };
 export function epi(...levels) {
   const keys = [...new Set(levels.map((l) => (l === "observed" ? "observed" : EPI[l] ? l : l ? "estimate" : null)).filter(Boolean))];
@@ -174,7 +200,7 @@ export function options(list, selected) {
 }
 
 export function table(headers, rows, cls = "") {
-  return `<div class="table-wrap"><table class="${cls}"><thead><tr>${headers.map((h) => `<th>${h}</th>`).join("")}</tr></thead>`
+  return `<div class="table-wrap" tabindex="0" role="group" aria-label="Tabla de datos"><table class="${cls}"><thead><tr>${headers.map((h) => `<th>${h}</th>`).join("")}</tr></thead>`
     + `<tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c ?? "—"}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
 }
 // Tabla larga plegada: la pantalla respira y quien quiera las cifras las abre.
@@ -206,7 +232,11 @@ export function trend(v, unit = "") {
 // Botones tipo pildora en vez de desplegables. items: [[valor, etiqueta, color?]].
 // Marca una pildora como activa sin disparar su accion.
 export function setPill(el, v) {
-  document.getElementById(el)?.querySelectorAll("button").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.v === String(v))));
+  document.getElementById(el)?.querySelectorAll("button").forEach((b) => {
+    const on = b.dataset.v === String(v);
+    b.setAttribute("aria-checked", String(on));
+    b.tabIndex = on ? 0 : -1;
+  });
 }
 export function pills(el, items, selected, onPick, aria = "") {
   const node = typeof el === "string" ? document.getElementById(el) : el;
@@ -214,14 +244,28 @@ export function pills(el, items, selected, onPick, aria = "") {
   node.classList.add("pills");
   node.setAttribute("role", "radiogroup");
   if (aria) node.setAttribute("aria-label", aria);
-  node.innerHTML = items.map(([v, l, c]) => `<button type="button" role="radio" data-v="${esc(v)}" aria-checked="${String(v) === String(selected)}">`
-    + `${c ? `<span class="dot" style="background:${c}"></span>` : ""}${esc(l)}</button>`).join("");
-  node.querySelectorAll("button").forEach((b) => {
-    b.onclick = () => {
-      node.querySelectorAll("button").forEach((x) => x.setAttribute("aria-checked", String(x === b)));
-      onPick(b.dataset.v);
-    };
-  });
+  const hasSel = items.some(([v]) => String(v) === String(selected));
+  node.innerHTML = items.map(([v, l, c], i) => {
+    const on = hasSel ? String(v) === String(selected) : i === 0;
+    return `<button type="button" role="radio" data-v="${esc(v)}" aria-checked="${hasSel && on}" tabindex="${on ? 0 : -1}">`
+      + `${c ? `<span class="dot" style="background:${c}"></span>` : ""}${esc(l)}</button>`;
+  }).join("");
+  const btns = [...node.querySelectorAll("button")];
+  const pick = (b) => {
+    btns.forEach((x) => { x.setAttribute("aria-checked", String(x === b)); x.tabIndex = x === b ? 0 : -1; });
+    onPick(b.dataset.v);
+  };
+  btns.forEach((b) => { b.onclick = () => pick(b); });
+  // Como un grupo de botones de radio: Tab entra y sale, las flechas cambian la opcion.
+  node.onkeydown = (ev) => {
+    const i = btns.indexOf(document.activeElement);
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[ev.key];
+    if (i < 0 || (!step && ev.key !== "Home" && ev.key !== "End")) return;
+    ev.preventDefault();
+    const next = btns[ev.key === "Home" ? 0 : ev.key === "End" ? btns.length - 1 : (i + step + btns.length) % btns.length];
+    next.focus();
+    pick(next);
+  };
 }
 
 // Hemiciclo de puntos con Plotly. seats: {clave: escanos}.
@@ -244,13 +288,28 @@ export function hemicycle(el, seats, { name = pname, col = color, height } = {})
   });
   pts.sort((a, b) => b[0] - a[0]);
   const owner = keys.flatMap((k) => Array(seats[k]).fill(k));
+  const node = typeof el === "string" ? document.getElementById(el) : el;
+  if (!node) return null;
+  // Hueco minimo entre dos escanos vecinos, en unidades del dibujo: entre filas o dentro de una fila.
+  const gap = Math.min(1.2 / rows, ...radii.map((r, i) => (per[i] > 1 ? (Math.PI * r) / (per[i] - 1) : Infinity)));
+  const dot = () => {
+    const h = height || node.clientHeight || 330;
+    return Math.max(3, Math.min(14, 0.8 * gap * Math.min((node.clientWidth || 500) / 4.6, h / 2.4)));
+  };
+  if (!node._hemiWatch) {
+    node._hemiWatch = new ResizeObserver(() => {
+      if (node._fullLayout && node._hemiDot) window.Plotly?.restyle(node, { "marker.size": node._hemiDot() });
+    });
+    node._hemiWatch.observe(node);
+  }
+  node._hemiDot = dot;
   const traces = keys.map((k) => {
     const idx = owner.map((o, i) => (o === k ? i : -1)).filter((i) => i >= 0);
     return { type: "scatter", mode: "markers", name: `${name(k)} ${seats[k]}`, x: idx.map((i) => pts[i][1]), y: idx.map((i) => pts[i][2]),
-      marker: { color: col(k), size: total > 300 ? 9 : 12, line: { color: "#fff", width: 0.6 } },
+      marker: { color: col(k), size: dot(), line: { color: "#fff", width: 0.6 } },
       hovertemplate: `${esc(name(k))}: ${seats[k]} escaños<extra></extra>` };
   });
-  return plot(el, traces, {
+  return plot(node, traces, {
     xaxis: { visible: false, range: [-2.3, 2.3], fixedrange: true }, yaxis: { visible: false, range: [-0.1, 2.3], scaleanchor: "x", fixedrange: true },
     margin: { l: 0, r: 0, t: 0, b: 0 }, showlegend: false, ...(height ? { height } : {}),
     annotations: [{ x: 0, y: 0.25, text: `<b style="font-size:30px">${total}</b><br>escaños`, showarrow: false, font: { size: 14, color: "#52606d" } }],
@@ -267,7 +326,7 @@ export const VAR_LABELS = {
   tamano_medio_hogar: "Tamaño medio del hogar", pct_autonomos_reta: "Autónomos",
   pct_afiliados_agrario: "Trabajadores del campo", densidad_hab_km2: "Densidad de población",
   gini: "Desigualdad de ingresos", log_densidad: "Densidad de población", dist_capital_km: "Distancia a la capital",
-  precio_alquiler_m2: "Precio del alquiler", lat: "Posición norte-sur", lon: "Posición este-oeste",
+  precio_alquiler_m2: "Precio del alquiler", lat: "Estar más al norte", lon: "Estar más al este",
 };
 
 // Valor de una variable socioeconomica en su unidad. Las pct_/tasa_ llegan como fraccion salvo alreadyPct.

@@ -125,33 +125,41 @@ function renderPact(seats) {
     <div class="pact-bar"><div class="fill" style="width:${pctW(sum)}">${[...ui.pact].sort((a, b) => order(a) - order(b)).map((k) => `<div style="width:${sum ? (100 * seats[k]) / sum : 0}%;background:${color(k)}"></div>`).join("")}</div>
       ${MAJ.map(([q]) => `<div class="mark" style="left:${pctW(q)}"></div>`).join("")}</div>
     <div class="pact-legend">${MAJ.map(([q]) => `<span style="left:${pctW(q)}">${q}</span>`).join("")}</div>
-    <p class="verdict${hit ? " ok" : ""}">${!sum ? "Marca partidos para sumar sus escaños" : hit ? `${sum} escaños: ${hit[1]} ✔` : `${sum} escaños: faltan ${176 - sum} para la mayoría absoluta`}</p>
+    <p class="verdict${hit ? " ok" : ""}${sum ? "" : " idle"}" role="status">${!sum ? "Todavía no has marcado ningún partido." : hit ? `✔ ${sum} escaños: ${hit[1]}` : `${sum} escaños: faltan ${176 - sum} para la mayoría absoluta`}</p>
     <p class="footnote">Con 176 escaños se puede investir presidente en la primera votación. Tres quintos (210) y dos tercios (234) hacen falta para reformar la Constitución o elegir algunos cargos.</p>`;
   document.querySelectorAll("#sim-pact input").forEach((cb) => {
     cb.onchange = () => { if (cb.checked) ui.pact.add(cb.value); else ui.pact.delete(cb.value); renderPact(seats); };
   });
 }
 
-const SYSTEMS = [["Ley actual: D'Hondt por provincias, mínimo 3 %", "dhondt", "provincial", 3], ["Sainte-Laguë por provincias, mínimo 3 %", "sainte_lague", "provincial", 3],
-  ["D'Hondt por provincias, sin mínimo", "dhondt", "provincial", 0], ["D'Hondt por provincias, mínimo 5 %", "dhondt", "provincial", 5],
-  ["Una sola lista para toda España, sin mínimo", "dhondt", "single", 0], ["Una sola lista para toda España, mínimo 3 %", "dhondt", "single", 3],
-  ["Una sola lista para toda España, mínimo 5 %", "dhondt", "single", 5]];
+const SYSTEMS = [["Ley actual: D'Hondt por provincias,<br>mínimo 3 %", "dhondt", "provincial", 3], ["Sainte-Laguë por provincias,<br>mínimo 3 %", "sainte_lague", "provincial", 3],
+  ["D'Hondt por provincias,<br>sin mínimo", "dhondt", "provincial", 0], ["D'Hondt por provincias,<br>mínimo 5 %", "dhondt", "provincial", 5],
+  ["Una sola lista para toda España,<br>sin mínimo", "dhondt", "single", 0], ["Una sola lista para toda España,<br>mínimo 3 %", "dhondt", "single", 3],
+  ["Una sola lista para toda España,<br>mínimo 5 %", "dhondt", "single", 5]];
+const oneLine = (l) => l.replace("<br>", " ");
+// En pantallas estrechas las reglas se nombran en corto para dejar sitio a las barras.
+const SHORT = ["Ley actual", "Sainte-Laguë", "Sin mínimo", "Mínimo 5 %", "Lista única,<br>sin mínimo", "Lista única,<br>mínimo 3 %", "Lista única,<br>mínimo 5 %"];
 
 function renderSystems(keys) {
   const sims = SYSTEMS.map(([l, m, s, t]) => [l, simulate(m, s, t)]);
   const top = keys.filter((k) => sims.some(([, x]) => x.seats[k])).sort((a, b) => order(a) - order(b));
   const node = document.getElementById("chart-systems");
-  node.style.height = `${SYSTEMS.length * 52 + 70}px`;
+  node.style.height = `${SYSTEMS.length * 58 + 70}px`;
+  // Solo se rotula un tramo si el numero cabe dentro sin girarse.
+  const narrow = (node.clientWidth || 900) < 600;
+  const fits = (n) => n * ((node.clientWidth || 900) - (narrow ? 110 : 230)) / 350 >= 26;
+  const yLabels = sims.map(([l], i) => (narrow ? SHORT[i] : l));
   plot(node, top.map((k) => ({
-    type: "bar", orientation: "h", name: name(k), y: sims.map(([l]) => l), x: sims.map(([, x]) => x.seats[k] || 0),
+    type: "bar", orientation: "h", name: name(k), y: yLabels, x: sims.map(([, x]) => x.seats[k] || 0),
     marker: { color: color(k), line: { color: "#fff", width: 1 } },
-    text: sims.map(([, x]) => ((x.seats[k] || 0) >= 9 ? String(x.seats[k]) : "")), textposition: "inside", insidetextanchor: "middle",
-    hovertemplate: `${esc(name(k))}: %{x} escaños<extra></extra>`,
+    text: sims.map(([, x]) => (fits(x.seats[k] || 0) ? String(x.seats[k]) : "")), textposition: "inside", insidetextanchor: "middle", textangle: 0,
+    customdata: sims.map(([l]) => oneLine(l)),
+    hovertemplate: `${esc(name(k))}: %{x} escaños<br>%{customdata}<extra></extra>`,
   })), { barmode: "stack", showlegend: false, xaxis: { range: [0, 350], tickvals: [0, 176, 350], ticktext: ["0", "176", "350"] },
     yaxis: { autorange: "reversed", automargin: true }, margin: { l: 10, r: 10, t: 10, b: 30 },
     shapes: [{ type: "line", x0: 176, x1: 176, y0: -0.5, y1: SYSTEMS.length - 0.5, line: { color: "#18212b", width: 1.5, dash: "dot" } }] });
   document.getElementById("sim-systems").innerHTML = tableToggle(table(["Reglas", ...top.map((k) => esc(name(k))), "Desajuste"],
-    sims.map(([l, x]) => [l, ...top.map((k) => x.seats[k] || 0), fmt.num(x.gallagher)])));
+    sims.map(([l, x]) => [oneLine(l), ...top.map((k) => x.seats[k] || 0), fmt.num(x.gallagher)])));
 }
 
 function render() {
@@ -175,18 +183,18 @@ function render() {
     "Ver escaños y votos de cada partido");
   document.getElementById("sim-marginal").innerHTML = ui.scope === "single"
     ? notice("Con una sola lista para toda España no hay escaños provinciales en el aire.", "empty")
-    : `<p class="subtitle">Provincias donde el último escaño se decidió por menos votos.</p>`
-      + table(["Provincia", "Se lo lleva", "Lo pierde", "Votos de diferencia"],
+    : `<p class="subtitle">Provincias donde el último escaño se decidió por menos votos, y cuántos le faltaron al partido que se quedó a las puertas.</p>`
+      + table(["Provincia", "Lo gana", "Casi lo gana", "Votos que le faltaron"],
         r.marginal.slice(0, 10).map((m) => [esc(m.prov), `<span class="sw" style="background:${color(m.last)}"></span>${esc(name(m.last))}`,
-          `<span class="sw" style="background:${color(m.next)}"></span>${esc(name(m.next))}`, `<strong>${fmt.int(m.need)}</strong>`]))
-      + (r.marginal.length > 10 ? tableToggle(table(["Provincia", "Escaños", "Se lo lleva", "Lo pierde", "Votos de diferencia"],
-        r.marginal.map((m) => [esc(m.prov), m.seats, esc(name(m.last)), esc(name(m.next)), fmt.int(m.need)])), "Ver todas las provincias") : "");
+          `<span class="sw" style="background:${color(m.next)}"></span>${esc(name(m.next))}`, `<strong>${fmt.int(m.need)}</strong>`]), "compact")
+      + (r.marginal.length > 10 ? tableToggle(table(["Provincia", "Escaños", "Lo gana", "Casi lo gana", "Le faltaron"],
+        r.marginal.map((m) => [esc(m.prov), m.seats, esc(name(m.last)), esc(name(m.next)), fmt.int(m.need)]), "compact"), "Ver todas las provincias") : "");
   renderSystems(keys);
   const sen = simulateSenate();
   document.getElementById("sim-senado").innerHTML = !sen ? notice("Sin datos del Senado para esta elección.", "empty")
     : `<p class="subtitle">${sen.total} senadores elegidos en las urnas. ${sen.unchanged ? "Es el reparto oficial." : "Con tus cambios, calculado partido a partido."}</p>`
       + table(["Partido", "Senadores"], Object.entries(sen.seats).filter(([, s]) => s).sort((a, b) => b[1] - a[1])
-        .map(([k, s]) => [`<span class="sw" style="background:${color(k)}"></span>${esc(name(k))}`, `<strong>${s}</strong>`]))
+        .map(([k, s]) => [`<span class="sw" style="background:${color(k)}"></span>${esc(name(k))}`, `<strong>${s}</strong>`]), "compact")
       + (sen.unchanged ? "" : howTo("<p>Cada partido presenta tantos candidatos como votos tiene el elector en su provincia (normalmente tres de cuatro) y todos reciben los votos del partido (art. 166 de la ley electoral). Así se aproxima el reparto sin conocer los votos de cada candidato.</p>"));
 }
 
@@ -264,7 +272,7 @@ export async function init() {
     <div class="toolbar">
       <div class="field"><span class="field-label">Circunscripciones</span><div id="sim-scope"></div></div>
       <div class="field"><span class="field-label">Mínimo para entrar</span><div id="sim-thr"></div></div>
-      <div class="field"><span class="field-label">&nbsp;</span><button class="btn-ghost" id="sim-reset">Volver al resultado real</button></div>
+      <button type="button" class="btn-ghost" id="sim-reset">Volver al resultado real</button>
     </div>
     <div id="sim-validation"></div>
     <div class="sim-grid">

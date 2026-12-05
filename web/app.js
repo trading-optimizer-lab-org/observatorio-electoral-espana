@@ -16,11 +16,36 @@ const TABS = {
 const started = new Set();
 const SCOPE = { resident: "solo residentes en España", cera: "solo residentes en el extranjero", total: "residentes en España y en el extranjero" };
 
+const SITE_TITLE = document.title;
+let current = null;
+
+// Avisa con un borde difuminado de que hay mas pestanas a un lado cuando no caben todas.
+function tabsOverflow() {
+  const nav = document.querySelector(".tabs");
+  nav.classList.toggle("more-left", nav.scrollLeft > 4);
+  nav.classList.toggle("more-right", nav.scrollLeft + nav.clientWidth < nav.scrollWidth - 4);
+}
+
 async function openTab(name) {
   if (!TABS[name]) name = "resumen";
-  document.querySelectorAll(".tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === name)));
+  document.querySelectorAll(".tabs button").forEach((b) => {
+    const on = b.dataset.tab === name;
+    b.setAttribute("aria-selected", String(on));
+    b.tabIndex = on ? 0 : -1;
+    if (on) {
+      document.title = name === "resumen" ? SITE_TITLE : `${b.textContent} · Observatorio Electoral de España`;
+      b.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  });
   document.querySelectorAll(".panel").forEach((p) => { p.hidden = p.id !== `tab-${name}`; });
   if (location.hash.slice(1) !== name) history.replaceState(null, "", `#${name}`);
+  // Al cambiar de pestana se empieza a leer desde arriba, no a media pagina.
+  if (current && current !== name) {
+    const top = document.querySelector("main").getBoundingClientRect().top + window.scrollY - document.querySelector(".masthead").offsetHeight;
+    if (window.scrollY > top) window.scrollTo(0, Math.max(0, top));
+  }
+  current = name;
+  tabsOverflow();
   if (started.has(name)) {
     window.dispatchEvent(new Event("resize")); // Plotly y Leaflet recalculan tamano al volver a ser visibles
     return;
@@ -118,6 +143,36 @@ function renderHeadlines(o, comp, a, b) {
   document.getElementById("headlines").innerHTML = cards.join("");
 }
 
+// Frase de portada: quien gana, con cuantos escanos y a cuanto queda de la mayoria absoluta.
+const ARTICLE = new Set(["PP", "PSOE", "PNV", "BNG"]);
+function renderLead(seats, seats23, last, o, b) {
+  const node = document.getElementById("lead");
+  const top = Object.entries(seats).filter(([k]) => isParty(k)).sort((x, y) => y[1] - x[1]);
+  if (!top.length || !top[0][1]) return;
+  const [k, n] = top[0];
+  const tie = top[1] && top[1][1] === n;
+  const prev = seats23[k];
+  const d = prev != null ? n - prev : null;
+  const who = `${ARTICLE.has(k) ? "El " : ""}${esc(pname(k))}`;
+  const change = d == null || !b ? "" : d === 0 ? ", los mismos que en 2023" : `, ${Math.abs(d)} ${d > 0 ? "más" : "menos"} que en 2023`;
+  const maj = n >= 176 ? "Tiene mayoría absoluta." : `Le faltan ${176 - n} para la mayoría absoluta.`;
+  const part = last?.participacion_pct == null ? "" : `Votó el ${fmt.pct(last.participacion_pct)} del censo`
+    + (b && o.participacion_delta_pp != null ? `, ${fmt.num(Math.abs(o.participacion_delta_pp))} puntos ${o.participacion_delta_pp >= 0 ? "más" : "menos"} que en 2023.` : ".");
+  node.innerHTML = (tie ? `${who} empata en cabeza con ${n} escaños.` : `${who} gana las elecciones con ${n} escaños${change}. ${maj}`)
+    + (part ? `<span class="lead-sub">${part}${b?.data_status === "provisional" ? " Son datos del escrutinio provisional." : ""}</span>` : "");
+  node.hidden = false;
+}
+
+// Barra de escanos de izquierda a derecha con la marca de la mayoria absoluta.
+function renderSeatStrip(seats) {
+  const keys = Object.keys(seats).filter((k) => seats[k] > 0).sort((x, y) => ideologyRank(x) - ideologyRank(y));
+  const total = keys.reduce((t, k) => t + seats[k], 0);
+  if (!total) return;
+  document.getElementById("seat-strip").innerHTML = `<div class="seat-strip" aria-hidden="true">
+    <div class="bar">${keys.map((k) => `<div style="flex:${seats[k]} 0 0;background:${color(k)}" title="${esc(pname(k))}: ${seats[k]} escaños"></div>`).join("")}<div class="mark" style="left:${(100 * 176) / total}%"></div></div>
+    <div class="cap"><span style="left:${(100 * 176) / total}%">176 · mayoría absoluta</span></div></div>`;
+}
+
 function renderVoteChart(comp, a, b) {
   compareBars("chart-votos", comp.map((r) => ({ party: r.party, a: a ? r.pct_2023 : null, b: b ? r.pct_2026 : null })));
 }
@@ -143,7 +198,9 @@ function initResumen() {
   renderCards(comp, seatsLast, b ? seats23 : {}, false);
   if (hasSeats) {
     hemicycle("hemi", seatsLast);
-    document.getElementById("hemi-note").textContent = `350 escaños · mayoría absoluta en 176${b?.data_status === "provisional" ? " · escrutinio provisional" : ""}`;
+    renderSeatStrip(seatsLast);
+    renderLead(seatsLast, b ? seats23 : {}, last, o, b);
+    document.getElementById("hemi-note").textContent = `Cada punto es un escaño, de izquierda a derecha${b?.data_status === "provisional" ? " · escrutinio provisional" : ""}`;
   } else {
     document.getElementById("hemi").innerHTML = notice("Calculando el reparto de escaños…", "empty");
     idleSim().then((sim) => {
@@ -154,6 +211,8 @@ function initResumen() {
       }
       seatsLast = nat;
       hemicycle("hemi", nat);
+      renderSeatStrip(nat);
+      renderLead(nat, b ? seats23 : {}, last, o, b);
       document.getElementById("hemi-note").textContent = "Reparto calculado aplicando la ley electoral al escrutinio provisional · mayoría absoluta en 176";
       renderCards(comp, nat, b ? seats23 : {}, true);
     });
@@ -172,7 +231,7 @@ function initResumen() {
   document.getElementById("kpis").innerHTML = [
     kpi("Votantes", fmt.int(last.votantes), vs("votantes", fmt.int)),
     kpi("Se quedaron en casa", fmt.int(abst(last)), last.participacion_pct != null ? `${fmt.pct(100 - last.participacion_pct)} del censo` : ""),
-    kpi("Personas con derecho a voto", fmt.int(last.censo), SCOPE[last.vote_scope] ? `Cuenta ${SCOPE[last.vote_scope]}` : ""),
+    kpi("Con derecho a voto", fmt.int(last.censo), SCOPE[last.vote_scope] ? `Cuenta ${SCOPE[last.vote_scope]}` : ""),
     kpi("Votos en blanco", fmt.int(last.blancos), `${fmt.pct(last.blancos_pct)} de los votos válidos`),
     kpi("Votos nulos", fmt.int(last.nulos), `${fmt.pct(last.nulos_pct)} de los votantes`),
     `<div class="kpi" id="kpi-senado"><div class="label">Senado</div><div class="value">—</div><div class="sub">senadores elegidos en las urnas</div></div>`,
@@ -212,7 +271,9 @@ const PLAIN = [[/las estimaciones RxC/gi, "las estimaciones"], [/\bel RxC\b/g, "
   [/(las |solo las )?cotas (de )?Duncan[–-]Davis/gi, (m) => (/^solo/i.test(m) ? "solo el rango seguro" : "el rango seguro")], [/Duncan[–-]Davis/g, "rango seguro"],
   [/(^|[.!?]\s+)?las cotas son/gi, (m, p) => (p != null ? `${p}El` : "el") + " rango seguro es"], [/las cotas/gi, "el rango seguro"], [/el IC bootstrap/gi, "el margen de error"], [/\bIC\b/g, "margen de error"], [/\bbootstrap\b/gi, "remuestreo"],
   [/\bcusec\b/g, "barrio"], [/\bcumun\b/g, "municipio"], [/\bWLS\b/g, "regresión"], [/\bSHAP\b/g, "importancia"],
-  [/Inferencia ecol[oó]gica:/gi, "Estimaciones:"], [/data_status='provisional'/g, "el escrutinio sea provisional"], [/->/g, " a "]];
+  [/Inferencia ecol[oó]gica:/gi, "Estimaciones:"], [/data_status='provisional'/g, "el escrutinio sea provisional"], [/->/g, " a "],
+  [/el pipeline se re-ejecuta/gi, "la web se recalcula sola"], [/(\d) pp\b/g, "$1 puntos"], [/\bCERA\b/g, "a los residentes en el extranjero"],
+  [/0 encuestas, 0 CIS:/g, "Sin encuestas ni CIS:"], [/grupo X/g, "cada grupo"], [/poblaci[oó]n INE/g, "la población del INE"]];
 const plain = (t) => PLAIN.reduce((s, [re, to]) => s.replace(re, to), String(t ?? ""));
 const VAR_PLAIN = { religion: "Religión", ideologia_declarada: "Ideología", sexo: "Voto por sexo", voto_individual_de_extranjeros: "Voto de los extranjeros",
   nuevos_votantes_y_fallecidos: "Nuevos votantes y fallecidos" };
@@ -302,12 +363,16 @@ async function main() {
     const btn = ev.target.closest("button[data-tab]");
     if (btn) openTab(btn.dataset.tab);
   });
+  document.querySelector(".tabs").addEventListener("scroll", tabsOverflow, { passive: true });
+  window.addEventListener("resize", tabsOverflow);
   document.querySelector(".tabs").addEventListener("keydown", (ev) => {
-    if (!["ArrowRight", "ArrowLeft"].includes(ev.key)) return;
+    if (!["ArrowRight", "ArrowLeft", "Home", "End"].includes(ev.key)) return;
     const btns = [...document.querySelectorAll(".tabs button")];
     const i = btns.indexOf(document.activeElement);
     if (i < 0) return;
-    const next = btns[(i + (ev.key === "ArrowRight" ? 1 : btns.length - 1)) % btns.length];
+    ev.preventDefault();
+    const next = ev.key === "Home" ? btns[0] : ev.key === "End" ? btns[btns.length - 1]
+      : btns[(i + (ev.key === "ArrowRight" ? 1 : btns.length - 1)) % btns.length];
     next.focus();
     openTab(next.dataset.tab);
   });

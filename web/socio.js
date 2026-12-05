@@ -1,6 +1,6 @@
 // Pestana "Que influye en el voto": factores (SHAP + WLS), tramos de poblacion, Congreso frente a Senado y buscador de mesas.
 import {
-  ELECTIONS, LABEL, load, plot, fmt, esc, notice, empty, options, table, tableToggle, howTo, pills, compareBars, onOpen,
+  ELECTIONS, LABEL, isNarrow, load, plot, fmt, esc, notice, empty, options, table, tableToggle, howTo, pills, compareBars, onOpen,
   color, pname, fmtVar, VAR_LABELS, rgba, setPill, state,
 } from "./common.js";
 
@@ -37,10 +37,10 @@ function renderShap() {
     plot(node, [{
       type: "bar", orientation: "h", y: imp.map((r) => featLabel(r.feature)), x: imp.map((r) => r.mean_abs_shap * sign(r.direction)),
       marker: { color: imp.map((r) => (r.direction == null ? "#9e9e9e" : r.direction >= 0 ? UP : DOWN)) },
-      text: imp.map((r) => (r.direction == null ? "" : r.direction >= 0 ? "sube" : "baja")), textposition: "outside", cliponaxis: false,
+      text: imp.map((r) => (r.direction == null ? "" : r.direction >= 0 ? "sube" : "baja")), textposition: isNarrow(node) ? "none" : "outside", cliponaxis: false,
       customdata: imp.map((r) => [fmt.num(r.mean_abs_shap, 1), r.direction == null ? "no está claro si sube o baja" : r.direction >= 0 ? "Cuanto más alto, más voto" : "Cuanto más alto, menos voto"]),
       hovertemplate: "%{y}<br>%{customdata[1]}<br>Mueve el voto unos %{customdata[0]} puntos de media<extra></extra>",
-    }], { showlegend: false, xaxis: { title: "← baja el voto · sube el voto →", zeroline: true, zerolinewidth: 2, showticklabels: false },
+    }], { showlegend: false, xaxis: { title: isNarrow(node) ? "← baja · sube →" : "← baja el voto · sube el voto →", zeroline: true, zerolinewidth: 2, showticklabels: false },
       yaxis: { autorange: "reversed", automargin: true }, margin: { l: 10, r: 50, t: 10, b: 50 } });
   } else empty("chart-shap", "Sin datos de factores para esta opción.");
 
@@ -99,28 +99,35 @@ function renderDeciles() {
   const label = VAR_LABELS[ui.decVar] || ui.decVar;
   document.getElementById("dec-title").textContent = `Voto según «${label}» · ${LABEL[ui.decE]}`;
   const all = Object.keys(rows[0].results);
-  const parties = all.filter((p) => p === "PARTICIPACION" || Math.max(...rows.map((r) => r.results[p] ?? 0)) >= 1);
+  const parties = all.filter((p) => !isPart(p) && Math.max(...rows.map((r) => r.results[p] ?? 0)) >= 1);
   const x = rows.map((r) => r.decile);
-  const data = parties.map((p) => {
-    const part = p === "PARTICIPACION";
-    return {
-      type: "scatter", mode: "lines+markers", name: pname(p), x, y: rows.map((r) => r.results[p]),
-      line: { color: color(p), width: part ? 2 : 3, dash: part ? "dot" : "solid", shape: "spline" },
-      marker: { size: 7 }, yaxis: part ? "y2" : "y",
-      customdata: rows.map((r) => [fmtVar(ui.decVar, r.var_min), fmtVar(ui.decVar, r.var_max)]),
-      hovertemplate: `${esc(pname(p))}: %{y:.1f} %<extra></extra>`,
-    };
+  const narrow = isNarrow("chart-deciles");
+  const xaxis = { title: narrow ? "" : `Tramo: 1 = el 10 % con menos ${label.toLowerCase()} · 10 = el 10 % con más`, tickmode: "array", tickvals: x, ticktext: x.map(String) };
+  // Lineas rectas entre tramos: una curva suavizada inventaria valores que no estan en los datos.
+  const line = (p) => ({
+    type: "scatter", mode: "lines+markers", name: pname(p), x, y: rows.map((r) => r.results[p]),
+    line: { color: color(p), width: 2.5 }, marker: { size: 7, line: { color: "#fff", width: 1 } },
+    hovertemplate: `${esc(pname(p))}: %{y:.1f} %<extra></extra>`,
   });
-  plot("chart-deciles", data, {
-    xaxis: { title: `Tramo: 1 = el 10 % con menos ${label.toLowerCase()} · 10 = el 10 % con más`, tickmode: "array", tickvals: x, ticktext: x.map(String) },
-    yaxis: { title: "% de voto", ticksuffix: " %" }, hovermode: "x unified",
-    yaxis2: { title: "Participación", overlaying: "y", side: "right", ticksuffix: " %", showgrid: false },
-    margin: { l: 60, r: 60, t: 10, b: 60 }, legend: { orientation: "h", y: -0.22 },
+  plot("chart-deciles", parties.map(line), {
+    xaxis, yaxis: { title: narrow ? "" : "% de voto", ticksuffix: " %", rangemode: "tozero" }, hovermode: "x unified",
+    margin: { l: narrow ? 48 : 60, r: narrow ? 8 : 20, t: 10, b: narrow ? 30 : 60 }, legend: { orientation: "h", y: narrow ? -0.12 : -0.22 },
   });
-  document.getElementById("dec-range").textContent = `El tramo 1 va de ${fmtVar(ui.decVar, rows[0].var_min)} a ${fmtVar(ui.decVar, rows[0].var_max)};`
-    + ` el tramo ${rows.length}, de ${fmtVar(ui.decVar, rows[rows.length - 1].var_min)} a ${fmtVar(ui.decVar, rows[rows.length - 1].var_max)}. Cada tramo reúne al 10 % de los votantes.`;
-  document.getElementById("dec-table").innerHTML = tableToggle(table(["Tramo", "Desde", "Hasta", ...parties.map((p) => esc(pname(p)))],
-    rows.map((r) => [r.decile, fmtVar(ui.decVar, r.var_min), fmtVar(ui.decVar, r.var_max), ...parties.map((p) => fmt.pct(r.results[p]))])));
+  // La participacion va en su propio grafico: en el mismo, con otra escala, se leeria mal.
+  const partNode = document.getElementById("chart-deciles-part");
+  const hasPart = all.includes("PARTICIPACION");
+  partNode.hidden = !hasPart;
+  partNode.previousElementSibling.hidden = !hasPart;
+  if (hasPart) {
+    plot(partNode, [{ ...line("PARTICIPACION"), line: { color: "#455a64", width: 2.5 }, name: "Participación" }], {
+      xaxis: { ...xaxis, title: "" }, yaxis: { ticksuffix: " %" }, showlegend: false, margin: { l: narrow ? 48 : 60, r: narrow ? 8 : 20, t: 10, b: 30 },
+    });
+  }
+  document.getElementById("dec-range").textContent = `Tramo 1: el 10 % de los votantes que vive en barrios con menos ${label.toLowerCase()}; tramo ${rows.length}: el 10 % con más. El tramo 1 va de ${fmtVar(ui.decVar, rows[0].var_min)} a ${fmtVar(ui.decVar, rows[0].var_max)};`
+    + ` el tramo ${rows.length}, de ${fmtVar(ui.decVar, rows[rows.length - 1].var_min)} a ${fmtVar(ui.decVar, rows[rows.length - 1].var_max)}.`;
+  const cols = hasPart ? [...parties, "PARTICIPACION"] : parties;
+  document.getElementById("dec-table").innerHTML = tableToggle(table(["Tramo", "Desde", "Hasta", ...cols.map((p) => esc(pname(p)))],
+    rows.map((r) => [r.decile, fmtVar(ui.decVar, r.var_min), fmtVar(ui.decVar, r.var_max), ...cols.map((p) => fmt.pct(r.results[p]))])));
 }
 
 function bindDeciles() {
@@ -177,6 +184,7 @@ function bindSplit() {
 
 // ---------------------------------------------------------------- Mesas
 let mesaFile = null;
+const MESA_HINT = `<div class="notice notice-empty">Elige una provincia para ver sus mesas una a una.</div>`;
 const MAX_ROWS = 400;
 
 function renderMesas() {
@@ -224,7 +232,7 @@ async function loadMesaProv(prov) {
   mesaFile = null;
   document.getElementById("tabla-mesas").innerHTML = "";
   if (!prov) {
-    st.innerHTML = "";
+    st.innerHTML = MESA_HINT;
     return;
   }
   st.innerHTML = `<p class="loading">Cargando mesas…</p>`;
@@ -260,6 +268,7 @@ async function bindMesas() {
   const sel = document.getElementById("mesa-prov");
   sel.innerHTML = `<option value="">Elige provincia…</option>` + options(idx.provincias.map((c) => [c, name(c)]).sort((a, b) => a[1].localeCompare(b[1], "es")), "");
   sel.onchange = () => loadMesaProv(sel.value);
+  st.innerHTML = MESA_HINT;
   let t = null;
   document.getElementById("mesa-filter").oninput = () => { clearTimeout(t); t = setTimeout(renderMesas, 200); };
   document.getElementById("mesa-anom").onchange = renderMesas;

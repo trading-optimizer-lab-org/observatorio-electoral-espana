@@ -1,5 +1,5 @@
 // Pestana "De donde vienen los votos": flujos 2023 -> 2026, fidelidad, detalle por partido y territorios que mas cambian.
-import { load, plot, fmt, esc, statusBadge, unitLabel, notice, empty, table, tableToggle, howTo, pills, color, pname, rgba } from "./common.js";
+import { isNarrow, load, plot, fmt, esc, statusBadge, unitLabel, notice, empty, table, tableToggle, howTo, pills, color, pname, rgba } from "./common.js";
 
 let T = null;
 const ui = { party: null, mode: "origin", level: "provincias", tcParty: null };
@@ -9,7 +9,13 @@ const rangeInt = (r) => (r ? `${fmt.int(r[0])} – ${fmt.int(r[1])}` : "—");
 
 function renderSankey() {
   const nodes = T.nodes;
-  const used = new Set(T.links.flatMap((l) => [l.source, l.target]));
+  // Los movimientos minimos (menos del 0,1 % del censo) solo anaden ruido al dibujo: se dejan para la tabla de cada partido.
+  const total = T.links.reduce((t, l) => t + l.value, 0);
+  const links = T.links.filter((l) => l.value >= total * 0.001);
+  const hidden = T.links.length - links.length;
+  document.getElementById("tr-sankey-note").textContent = hidden
+    ? `No se dibujan ${hidden} movimientos de menos de ${fmt.int(Math.round((total * 0.001) / 1000) * 1000)} votantes. Están en el detalle por partido, más abajo.` : "";
+  const used = new Set(links.flatMap((l) => [l.source, l.target]));
   const year = (n) => (String(n.election || n.id || "").startsWith("2023") ? "2023" : "2026");
   plot("chart-sankey", [{
     type: "sankey", arrangement: "snap", valueformat: ",.0f",
@@ -19,9 +25,9 @@ function renderSankey() {
       hovertemplate: "%{label} (%{customdata})<br>%{value:,.0f} votantes<extra></extra>",
     },
     link: {
-      source: T.links.map((l) => l.source), target: T.links.map((l) => l.target), value: T.links.map((l) => l.value),
-      color: T.links.map((l) => rgba(color(nodes[l.source].party), 0.3)),
-      customdata: T.links.map((l) => rangeInt(l.ci)),
+      source: links.map((l) => l.source), target: links.map((l) => l.target), value: links.map((l) => l.value),
+      color: links.map((l) => rgba(color(nodes[l.source].party), 0.3)),
+      customdata: links.map((l) => rangeInt(l.ci)),
       hovertemplate: "De %{source.label} (2023) a %{target.label} (2026)<br><b>%{value:,.0f} votantes</b><br>Margen de error: %{customdata}<extra></extra>",
     },
   }], { margin: { l: 10, r: 10, t: 10, b: 10 }, font: { size: 13, family: "Inter, system-ui, sans-serif" } });
@@ -111,10 +117,10 @@ function renderChanges() {
   plot(node, [{
     type: "bar", orientation: "h", y: top.map((r) => r.name || r.code), x: top.map((r) => r.delta_pp),
     marker: { color: top.map((r) => (r.delta_pp >= 0 ? "#15803d" : "#c0262d")) },
-    text: top.map((r) => `${r.delta_pp > 0 ? "+" : ""}${fmt.num(r.delta_pp)}`), textposition: "outside", cliponaxis: false,
+    text: top.map((r) => fmt.signed1(r.delta_pp)), textposition: "outside", cliponaxis: false,
     customdata: top.map((r) => [fmt.pct(r.pct_2023), fmt.pct(r.pct_2026)]),
     hovertemplate: "%{y}<br>Del %{customdata[0]} al %{customdata[1]}<extra></extra>",
-  }], { showlegend: false, xaxis: { title: "Cambio en puntos (2026 menos 2023)", zeroline: true }, yaxis: { autorange: "reversed", automargin: true },
+  }], { showlegend: false, xaxis: { title: isNarrow(node) ? "Cambio en puntos" : "Cambio en puntos (2026 menos 2023)", zeroline: true }, yaxis: { autorange: "reversed", automargin: true },
     margin: { l: 10, r: 50, t: 10, b: 50 } });
   const unit = isPart ? "Participación" : "Voto";
   document.getElementById("tabla-cambios").innerHTML = tableToggle(table(["Territorio", `${unit} 2023`, `${unit} 2026`, "Cambio"],

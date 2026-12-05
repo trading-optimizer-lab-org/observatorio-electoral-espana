@@ -298,7 +298,13 @@ function bindArchetypes() {
       ${win ? `<span class="ac-win"><span class="sw" style="background:${color(win.party)};margin:0"></span>Gana ${esc(pname(win.party))} con el ${fmt.pct(win[key], 0)}</span>` : ""}
     </button>`;
   }).join("");
-  document.querySelectorAll(".arch-card").forEach((c) => { c.onclick = () => renderArchetype(c.dataset.id); });
+  document.querySelectorAll(".arch-card").forEach((c) => {
+    c.onclick = () => {
+      renderArchetype(c.dataset.id);
+      // El detalle queda debajo de todas las tarjetas: se lleva a la vista para que se note el cambio.
+      document.getElementById("arch-detail").scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    };
+  });
   renderArchetype(A.archetypes[0].id);
   onOpen("arch-heat-wrap", () => {
     const parties = [...new Set(A.archetypes.flatMap((a) => a.results.map((r) => r.party)))].filter((p) => p !== "PARTICIPACION");
@@ -307,7 +313,7 @@ function bindArchetypes() {
     plot("chart-arch-all", [{
       type: "heatmap", z, x: parties.map(pname), y: A.archetypes.map((a) => a.label), zmin: -lim, zmax: lim,
       colorscale: [[0, "#c0262d"], [0.5, "#f7f7f7"], [1, "#15803d"]],
-      text: z.map((r) => r.map((v) => (v == null ? "" : `${v > 0 ? "+" : ""}${fmt.num(v)}`))), texttemplate: "%{text}",
+      text: z.map((r) => r.map((v) => (v == null ? "" : fmt.signed1(v)))), texttemplate: "%{text}",
       hovertemplate: "%{y}<br>%{x}: %{text} puntos<extra></extra>", colorbar: { title: "puntos", thickness: 12 },
     }], { margin: { l: 10, r: 10, t: 10, b: 60 }, yaxis: { autorange: "reversed", automargin: true } });
   });
